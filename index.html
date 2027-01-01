@@ -194,6 +194,8 @@
   /* 並び替え用のつまみ。ここを触っている間だけ画面スクロールを止め、ドラッグを優先する */
   .fc-handle{flex:0 0 auto;align-self:stretch;display:flex;align-items:center;justify-content:center;width:34px;margin:-8px -6px -8px 0;
     color:var(--accent);font-size:18px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;}
+  .fc-table tr.fc-row td{height:46px;}
+  .fc-table td.fc-drop-target{background:var(--accent-bg);}
   .fc-dragging .fc-cell{transition:transform .15s;}
   .fc-dragging .fc-cell.fc-drag-active{transition:none;position:relative;z-index:2;background:#fff;border-radius:8px;box-shadow:0 3px 10px rgba(0,0,0,.25);}
   .fc-saving .fc-handle{opacity:.3;pointer-events:none;}
@@ -1160,7 +1162,7 @@ function drawFixedCostTable(data){
   // 並び替えは、全件の表示順を組み直す都合上、絞り込みをしていない「すべて」表示の時だけ有効にする
   const canReorder = !document.getElementById('fc-filter-payment').value;
   document.getElementById('fc-reorder-note').textContent = canReorder
-    ? '≡ を押さえたまま上下に動かすと並び替えできます'
+    ? '≡ を押さえて動かすと、空いた行にも置けます'
     : '※並び替えは「支払い方法：すべて」表示の時だけ行えます';
 
   state.fixedCosts = data;
@@ -1168,20 +1170,23 @@ function drawFixedCostTable(data){
   const byMember = {};
   members.forEach(m=>byMember[m]=[]);
   data.list.forEach(item=>{ (byMember[item.member] = byMember[item.member]||[]).push(item); });
-  const maxRows = Math.max(0, ...members.map(m=>byMember[m].length));
+  // 各項目を置く行。絞り込み中と、Code.gsが古くrowが返ってこない場合は、上から詰めて表示する
+  const rowOf = (item, i)=> canReorder && item.row ? item.row : i+1;
+  const grid = {};
+  members.forEach(m=>{ grid[m] = {}; byMember[m].forEach((item, i)=>{ grid[m][rowOf(item, i)] = item; }); });
+  const maxRows = Math.max(0, ...members.map(m=>Math.max(0, ...Object.keys(grid[m]).map(Number))));
 
   let html = '<table><tr>' + members.map(m=>`<th>${m}</th>`).join('') + '</tr>';
-  for(let i=0;i<maxRows;i++){
-    html += '<tr>' + members.map(m=>{
-      const item = byMember[m][i];
+  for(let i=1;i<=maxRows;i++){
+    html += '<tr class="fc-row">' + members.map(m=>{
+      const item = grid[m][i];
       if(!item) return '<td></td>';
       if(!canReorder){
         return `<td class="item-name" data-fcid="${item.id}"><div class="fc-name">${item.name}</div><div class="fc-amount">${yen(item.amount)}</div></td>`;
       }
-      const handle = byMember[m].length>1 ? `<span class="fc-handle" data-drag-fcid="${item.id}" aria-label="並び替え">≡</span>` : '';
       return `<td class="item-name"><div class="fc-cell" data-cell-fcid="${item.id}">
         <span class="fc-name-amount" data-fcid="${item.id}"><div class="fc-name">${item.name}</div><div class="fc-amount">${yen(item.amount)}</div></span>
-        ${handle}
+        <span class="fc-handle" data-drag-fcid="${item.id}" aria-label="並び替え">≡</span>
       </div></td>`;
     }).join('') + '</tr>';
   }
@@ -1202,49 +1207,79 @@ function drawFixedCostTable(data){
     handle.oncontextmenu = (e)=>e.preventDefault();
     handle.onpointerdown = (e)=>{
       const item = data.list.find(x=>x.id===handle.dataset.dragFcid);
-      startFixedCostDrag(e, item, byMember[item.member]);
+      startFixedCostDrag(e, item, grid[item.member], members);
     };
   });
 }
 
-// 固定費のドラッグ並び替え：同じ「誰の」列の中だけで上下に動かせる（指・マウス共通）
-function startFixedCostDrag(e, item, memberList){
+// 項目をfrom行からto行へ動かした後の、その列の配置（行番号→項目）を返す。
+// 空いている行ならそのまま置く。埋まっている行なら、動かす前の位置の方向へ、空きに当たるまで1行ずつ詰める
+function moveFixedCostRow(column, from, to){
+  const next = Object.assign({}, column);
+  delete next[from];
+  const step = from > to ? 1 : -1;
+  let carry = column[from];
+  for(let r=to; carry; r+=step){
+    const pushed = next[r];
+    next[r] = carry;
+    carry = pushed;
+  }
+  return next;
+}
+
+// 固定費のドラッグ並び替え：同じ「誰の」列の中で、空いている行も含めて好きな行へ動かせる（指・マウス共通）
+function startFixedCostDrag(e, item, column, members){
   const wrap = document.getElementById('fc-table-wrap');
   if(e.button || wrap.classList.contains('fc-dragging')) return;
   e.preventDefault();
   const pointerId = e.pointerId;
-  const from = memberList.indexOf(item);
-  const cells = memberList.map(x=>wrap.querySelector(`[data-cell-fcid="${x.id}"]`));
-  // スクロールしてもずれないよう、ページ全体の中での位置で計算する
-  const slots = cells.map(c=>{
-    const b = c.parentElement.getBoundingClientRect();
+  const from = Number(Object.keys(column).find(r=>column[r]===item));
+  const cellOf = x=>wrap.querySelector(`[data-cell-fcid="${x.id}"]`);
+  const active = cellOf(item);
+  // ドラッグ中だけ、今の一番下よりさらに下にも置けるように空の行を足す
+  const subtotal = wrap.querySelector('tr.subtotal');
+  const extraRows = [1,2,3].map(()=>{
+    const tr = document.createElement('tr');
+    tr.className = 'fc-row';
+    tr.innerHTML = '<td></td>'.repeat(members.length);
+    subtotal.before(tr);
+    return tr;
+  });
+  // スクロールしてもずれないよう、ページ全体の中での位置で計算する（slots[0]は使わず、行番号と揃える）
+  const tds = [null].concat(Array.from(wrap.querySelectorAll('tr.fc-row')).map(tr=>tr.children[members.indexOf(item.member)]));
+  const slots = tds.map(td=>{
+    if(!td) return null;
+    const b = td.getBoundingClientRect();
     return {top: b.top + window.scrollY, height: b.height};
   });
   const last = slots[slots.length-1];
-  const minDy = slots[0].top - slots[from].top;
+  const minDy = slots[1].top - slots[from].top;
   const maxDy = last.top + last.height - slots[from].height - slots[from].top;
   const startY = e.clientY + window.scrollY;
   let clientY = e.clientY, to = from, raf = 0;
   wrap.classList.add('fc-dragging');
-  cells[from].classList.add('fc-drag-active');
+  active.classList.add('fc-drag-active');
 
   const update = ()=>{
     const dy = Math.max(minDy, Math.min(maxDy, clientY + window.scrollY - startY));
     const center = slots[from].top + slots[from].height/2 + dy;
-    const dist = i=>Math.abs(slots[i].top + slots[i].height/2 - center);
-    to = slots.reduce((best, s, i)=> dist(i) < dist(best) ? i : best, from);
-    cells.forEach((c, i)=>{
-      let move = 0;
-      if(i===from) move = dy;
-      else if(i>from && i<=to) move = slots[i-1].top - slots[i].top;
-      else if(i<from && i>=to) move = slots[i+1].top - slots[i].top;
-      c.style.transform = move ? `translateY(${move}px)` : '';
+    const dist = r=>Math.abs(slots[r].top + slots[r].height/2 - center);
+    to = from;
+    for(let r=1;r<slots.length;r++){ if(dist(r) < dist(to)) to = r; }
+    const next = moveFixedCostRow(column, from, to);
+    Object.keys(next).forEach(r=>{
+      if(next[r]===item) return;
+      const old = Object.keys(column).find(o=>column[o]===next[r]);
+      const move = slots[r].top - slots[old].top;
+      cellOf(next[r]).style.transform = move ? `translateY(${move}px)` : '';
     });
+    active.style.transform = `translateY(${dy}px)`;
+    tds.forEach((td, r)=>{ if(td) td.classList.toggle('fc-drop-target', r===to); });
   };
-  // 画面の上端・下端に近づけたら、項目が残っている方向へ自動でスクロールする
+  // 画面の上端・下端に近づけたら、置ける行が残っている方向へ自動でスクロールする
   const autoScroll = ()=>{
     const pageY = clientY + window.scrollY;
-    if(clientY < 70 && pageY > slots[0].top) window.scrollBy(0, -8);
+    if(clientY < 70 && pageY > slots[1].top) window.scrollBy(0, -8);
     else if(clientY > window.innerHeight - 130 && pageY < last.top + last.height) window.scrollBy(0, 8);
     update();
     raf = requestAnimationFrame(autoScroll);
@@ -1256,10 +1291,13 @@ function startFixedCostDrag(e, item, memberList){
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', finish);
     window.removeEventListener('pointercancel', finish);
-    if(!cells[from].isConnected) return; // ドラッグ中に表が描き直された場合は何もしない
-    if(ev.type==='pointerup' && to!==from){ saveFixedCostOrder(memberList, from, to); return; }
+    if(!active.isConnected) return; // ドラッグ中に表が描き直された場合は何もしない
+    if(ev.type==='pointerup' && to!==from){ saveFixedCostRows(moveFixedCostRow(column, from, to)); return; }
     wrap.classList.remove('fc-dragging');
-    cells.forEach(c=>{ c.style.transform = ''; c.classList.remove('fc-drag-active'); });
+    active.classList.remove('fc-drag-active');
+    wrap.querySelectorAll('.fc-cell').forEach(c=>{ c.style.transform = ''; });
+    wrap.querySelectorAll('.fc-drop-target').forEach(td=>td.classList.remove('fc-drop-target'));
+    extraRows.forEach(tr=>tr.remove());
   };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', finish);
@@ -1267,20 +1305,18 @@ function startFixedCostDrag(e, item, memberList){
   raf = requestAnimationFrame(autoScroll);
 }
 
-// 表示順は全メンバー共通の1本の並びなので、他のメンバーの位置は変えずに、
-// 同じメンバーが使っている位置の中だけで入れ替える。通信を待たずに先に画面へ反映する
-function saveFixedCostOrder(memberList, from, to){
+// 動かした列の配置（行番号→項目）を保存する。通信を待たずに先に画面へ反映する
+function saveFixedCostRows(column){
   const data = state.fixedCosts;
-  const reordered = memberList.slice();
-  reordered.splice(to, 0, reordered.splice(from, 1)[0]);
-  const ids = memberList.map(x=>x.id);
-  let n = 0;
-  const list = data.list.map(x=> ids.includes(x.id) ? reordered[n++] : x);
+  const rowById = {};
+  Object.keys(column).forEach(r=>{ rowById[column[r].id] = Number(r); });
+  const list = data.list.map(x=> rowById[x.id] ? Object.assign({}, x, {row: rowById[x.id]}) : x)
+    .sort((a,b)=>a.row-b.row);
   const seq = ++fcRenderSeq;
   drawFixedCostTable(Object.assign({}, data, {list}));
   // 保存が終わるまでは次の並び替えをできなくする
   document.getElementById('fc-table-wrap').classList.add('fc-saving');
-  apiCall('reorderFixedCosts', {ids: list.map(x=>x.id)}).then(res=>{
+  apiCall('reorderFixedCosts', {positions: list.map(x=>({id: x.id, row: x.row}))}).then(res=>{
     if(seq === fcRenderSeq) drawFixedCostTable(res);
   }).catch(()=>{
     if(seq !== fcRenderSeq) return;

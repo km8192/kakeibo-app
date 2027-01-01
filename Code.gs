@@ -22,7 +22,7 @@ HEADERS[SHEETS.TRANSACTIONS] = ['ID', '日付', '種別', '誰が', '支払い�
 HEADERS[SHEETS.CATEGORIES] = ['ID', 'カテゴリ名', '種別', 'アイコン', '表示順', '予算上限（月）'];
 HEADERS[SHEETS.MEMBERS] = ['ID', 'メンバー名', '表示順'];
 HEADERS[SHEETS.PAYMENT_METHODS] = ['ID', '支払い方法名', '表示順'];
-HEADERS[SHEETS.FIXED_COSTS] = ['ID', '名称', '誰の', '支払い方法', '紐づけるカテゴリ', '金額（月）', '自動更新', '表示順'];
+HEADERS[SHEETS.FIXED_COSTS] = ['ID', '名称', '誰の', '支払い方法', '紐づけるカテゴリ', '金額（月）', '自動更新', '表示順', '行位置'];
 HEADERS[SHEETS.MONTHLY_BUDGET] = ['年月', '金額'];
 HEADERS[SHEETS.SETTINGS] = ['締め日'];
 
@@ -715,6 +715,25 @@ function applyOrder(sheetName, ids) {
 
 // ===== 固定費 =====
 
+// 固定費の各項目を「誰の」列の何行目に表示するかを決める（1始まり。途中の空きはそのまま残す）。
+// 行位置が未設定の項目（追加した直後など）や、同じ行に重なった項目は、その列の一番下に続けて置く。
+function resolveFixedCostRows(rows) {
+  var result = {}, used = {}, lastRow = {}, rest = [];
+  var sorted = rows.slice().sort(function (a, b) { return (Number(a['表示順']) || 0) - (Number(b['表示順']) || 0); });
+  sorted.forEach(function (r) {
+    var member = r['誰の'], pos = Math.floor(Number(r['行位置']) || 0);
+    if (pos < 1 || used[member + '|' + pos]) { rest.push(r); return; }
+    used[member + '|' + pos] = true;
+    result[r['ID']] = pos;
+    lastRow[member] = Math.max(lastRow[member] || 0, pos);
+  });
+  rest.forEach(function (r) {
+    lastRow[r['誰の']] = (lastRow[r['誰の']] || 0) + 1;
+    result[r['ID']] = lastRow[r['誰の']];
+  });
+  return result;
+}
+
 function apiGetFixedCosts(params) {
   params = params || {};
   var closingDay = getClosingDay();
@@ -726,10 +745,13 @@ function apiGetFixedCosts(params) {
   });
 
   var rows = getSheetData(SHEETS.FIXED_COSTS).rows;
+  var rowPositions = resolveFixedCostRows(rows); // 絞り込み前の全件で決める
   if (params.paymentMethod) {
     rows = rows.filter(function (r) { return r['支払い方法'] === params.paymentMethod; });
   }
-  rows.sort(function (a, b) { return (Number(a['表示順']) || 0) - (Number(b['表示順']) || 0); });
+  rows = rows.slice().sort(function (a, b) {
+    return rowPositions[a['ID']] - rowPositions[b['ID']] || (Number(a['表示順']) || 0) - (Number(b['表示順']) || 0);
+  });
 
   var list = rows.map(function (r) {
     return {
@@ -737,7 +759,8 @@ function apiGetFixedCosts(params) {
       category: r['紐づけるカテゴリ'], amount: effectiveFixedCostAmount(r, monthTxRows),
       // 編集画面用。今月の記録の合計ではなく、シートに登録済みの金額をそのまま返す
       registeredAmount: Number(r['金額（月）']) || 0,
-      autoUpdate: (r['自動更新'] === true || r['自動更新'] === 'TRUE'), order: Number(r['表示順']) || 0
+      autoUpdate: (r['自動更新'] === true || r['自動更新'] === 'TRUE'), order: Number(r['表示順']) || 0,
+      row: rowPositions[r['ID']]
     };
   });
 
@@ -773,7 +796,9 @@ function apiUpdateFixedCost(p) {
     '紐づけるカテゴリ': p.category !== undefined ? p.category : row['紐づけるカテゴリ'],
     '金額（月）': p.amount !== undefined ? Number(p.amount) || 0 : row['金額（月）'],
     '自動更新': p.autoUpdate !== undefined ? !!p.autoUpdate : row['自動更新'],
-    '表示順': row['表示順']
+    '表示順': row['表示順'],
+    // 「誰の」が変わった時は位置を白紙に戻し、移った先の列の一番下に置く
+    '行位置': p.member !== undefined && p.member !== row['誰の'] ? '' : row['行位置']
   });
   return apiGetFixedCosts({});
 }
@@ -786,9 +811,30 @@ function apiDeleteFixedCost(p) {
   return apiGetFixedCosts({});
 }
 
+// p.positions = [{ id, row }] で、各項目を置く行を保存する。
+// p.ids（上から詰めた並び）だけが届いた場合は、以前の画面からの操作とみなして従来通り並べる。
 function apiReorderFixedCosts(p) {
-  applyOrder(SHEETS.FIXED_COSTS, p.ids);
+  if (p.positions) {
+    var rowById = {};
+    p.positions.forEach(function (x) { rowById[x.id] = Number(x.row); });
+    saveFixedCostRows(function (r) { return rowById[r['ID']] || r['行位置'] || ''; });
+  } else {
+    applyOrder(SHEETS.FIXED_COSTS, p.ids);
+    saveFixedCostRows(function () { return ''; });
+  }
   return apiGetFixedCosts({});
+}
+
+// 「行位置」列だけを、見出しも含めて1回でまとめて書き込む（列がまだ無いシートでは、ここで作られる）
+function saveFixedCostRows(getRow) {
+  var col = HEADERS[SHEETS.FIXED_COSTS].indexOf('行位置') + 1;
+  var rows = getSheetData(SHEETS.FIXED_COSTS).rows;
+  var sheet = getSheetRef(SHEETS.FIXED_COSTS);
+  var header = sheet.getRange(1, col).getValue();
+  if (header !== '' && header !== '行位置') throw new Error('固定費シートの' + col + '列目が別の用途で使われています');
+  var values = [['行位置']].concat(rows.map(function (r) { return [getRow(r)]; }));
+  sheet.getRange(1, col, values.length, 1).setValues(values);
+  delete _sheetDataCache[SHEETS.FIXED_COSTS];
 }
 
 // ===== 過去の平均額 =====
