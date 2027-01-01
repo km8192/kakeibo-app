@@ -199,6 +199,21 @@
   .fc-dragging .fc-cell{transition:transform .15s;}
   .fc-dragging .fc-cell.fc-drag-active{transition:none;position:relative;z-index:2;background:#fff;border-radius:8px;box-shadow:0 3px 10px rgba(0,0,0,.25);}
   .fc-saving .fc-handle{opacity:.3;pointer-events:none;}
+  .imp-note{font-size:12px;color:var(--sub);line-height:1.6;margin:0 0 10px;}
+  .imp-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;}
+  .imp-sample{overflow-x:auto;margin-bottom:10px;}
+  .imp-sample table{border-collapse:collapse;font-size:11px;}
+  .imp-sample td{border:1px solid var(--border);padding:4px 6px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;}
+  .imp-sample tr.head td{background:var(--accent-bg);color:var(--accent);font-weight:600;}
+  .imp-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--border);font-size:13px;}
+  .imp-row input[type=checkbox]{width:20px;height:20px;flex:0 0 auto;margin:2px 0 0;}
+  .imp-row .imp-main{flex:1;min-width:0;overflow-wrap:anywhere;}
+  .imp-row .imp-sub{font-size:11px;color:var(--sub);margin-top:2px;}
+  .imp-row select{margin-top:4px;max-width:100%;padding:5px;border:1px solid var(--border);border-radius:8px;background:#fff;font-size:13px;color:var(--text);}
+  .imp-row .imp-amt{flex:0 0 auto;font-weight:700;}
+  .imp-row.off{opacity:.55;}
+  .imp-tag.fixed{background:var(--accent-bg);color:var(--accent);margin-left:0;margin-top:4px;}
+  .imp-tag{display:inline-block;background:#fff4e0;color:#a15c00;border-radius:6px;padding:1px 6px;font-size:11px;margin-left:4px;}
   .fc-reorder-note{font-size:11px;color:var(--sub);margin-bottom:6px;}
 
   .icon-picker{display:flex;flex-wrap:wrap;gap:8px;}
@@ -330,6 +345,7 @@
       <button class="menu-item" data-sub="member">メンバー設定 <i class="ti ti-chevron-right chev"></i></button>
       <button class="menu-item" data-sub="payment">支払い方法設定 <i class="ti ti-chevron-right chev"></i></button>
       <button class="menu-item" data-sub="closing">締め日設定 <i class="ti ti-chevron-right chev"></i></button>
+      <button class="menu-item" data-sub="import">データの取り込み（Excel・CSV） <i class="ti ti-chevron-right chev"></i></button>
       <button class="menu-item" data-sub="apiurl">接続設定（データ保存先） <i class="ti ti-chevron-right chev"></i></button>
     </div>
 
@@ -374,6 +390,37 @@
         </select>
       </div>
       <button class="btn primary" id="closing-save-btn">保存</button>
+    </div>
+
+    <div id="sub-import" class="settings-sub" style="display:none;">
+      <button class="back-btn" data-back>← 設定に戻る</button>
+      <div class="card" id="imp-last" style="display:none;">
+        <div class="imp-note" id="imp-last-text"></div>
+        <button class="btn danger" id="imp-undo-btn" type="button">この取り込みを取り消す</button>
+      </div>
+      <div class="card">
+        <div class="imp-note">銀行・カードの明細や、ほかの家計簿のデータを取引として取り込みます。登録前に内容を確認できます。ファイルはこの端末の中で読み取り、確認して選んだ行だけをご自身のスプレッドシートに保存します。</div>
+        <div class="form-field"><label for="imp-file">ファイルを選ぶ（.xlsx / .xls / .csv）</label><input type="file" id="imp-file" accept=".xlsx,.xls,.csv,.txt,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
+        <button class="btn ghost" id="imp-template-btn" type="button">見本のCSVをダウンロード</button>
+      </div>
+      <div class="card" id="imp-map" style="display:none;">
+        <div class="form-field" id="imp-sheet-field"><label for="imp-sheet">シート</label><select id="imp-sheet"></select></div>
+        <div class="form-field"><label for="imp-header">見出しの行</label><select id="imp-header"></select></div>
+        <div class="imp-sample" id="imp-sample"></div>
+        <div class="imp-note">ファイルのどの列を使うかを選んでください。</div>
+        <div class="imp-grid" id="imp-cols"></div>
+        <div class="form-field"><label for="imp-sign">金額の見方（種別・入金額の列がない時）</label>
+          <select id="imp-sign"><option value="expense">すべて支出</option><option value="sign">マイナスは支出、プラスは収入</option></select></div>
+        <div class="imp-note">列がない時や空欄の時に使う内容</div>
+        <div class="imp-grid" id="imp-defaults"></div>
+        <div id="imp-values"></div>
+        <button class="btn primary" id="imp-check-btn" type="button">内容を確認する</button>
+      </div>
+      <div class="card" id="imp-preview" style="display:none;">
+        <div class="imp-note" id="imp-summary"></div>
+        <button class="btn primary" id="imp-run-btn" type="button"></button>
+        <div id="imp-rows" style="margin-top:10px;"></div>
+      </div>
     </div>
 
     <div id="sub-apiurl" class="settings-sub" style="display:none;">
@@ -496,6 +543,7 @@ const ICONS = ['ti-home','ti-tools-kitchen-2','ti-bus','ti-shopping-cart','ti-us
 // 光熱費（季節で変動しやすいカテゴリ）は、集計画面でタップすると前年比較グラフを表示する
 const YEAR_COMPARE_CATEGORIES = ['電気代','ガス代','水道代'];
 
+function escapeHtml(v){ return String(v).replace(/[&<>"']/g, c=>'&#'+c.charCodeAt(0)+';'); }
 function yen(n){ return '¥' + Math.round(n||0).toLocaleString('ja-JP'); }
 function pct(n){ return Math.round((n||0)*100) + '%'; }
 
@@ -583,7 +631,7 @@ const state = {
   editingTxId: null,
   editingCategoryId: null,
   editingFixedCostId: null,
-  fixedCostChanged: false, // 固定費を変更し、入力画面の残高がまだ古い状態かどうか
+  summaryStale: false, // 固定費の変更や取り込みの後で、入力画面の残高がまだ古い状態かどうか
   editingCatIcon: 'ti-dots'
 };
 
@@ -965,7 +1013,7 @@ function renderHistory(){
       const row = document.createElement('div');
       row.className = 'tx-item';
       row.innerHTML = `<div class="tx-left"><i class="ti ${cat?cat.icon:'ti-dots'}"></i>
-        <div><div>${t.category}</div><div class="tx-sub">${t.member} ・ ${t.paymentMethod}${t.memo?(' ・ '+t.memo):''}</div></div></div>
+        <div><div>${t.category}</div><div class="tx-sub">${t.member} ・ ${t.paymentMethod}${t.memo?(' ・ '+escapeHtml(t.memo)):''}</div></div></div>
         <div class="tx-amount ${t.type==='支出'?'expense':'income'}">${t.type==='支出'?'-':'+'}${yen(t.amount)}</div>`;
       row.onclick = ()=>openTxEdit(t);
       dg.appendChild(row);
@@ -1415,6 +1463,588 @@ function renderClosingDaySelect(){
   sel.value = state.settings.closingDay ? String(state.settings.closingDay) : '';
 }
 
+/* ================= Excel・CSVからの取り込み ================= */
+const IMPORT_MAX_ROWS = 2000;
+// 列の自動判別に使う見出しの候補（前にあるものほど優先）。銀行・カードの明細や他の家計簿でよく使われる名前
+const IMPORT_FIELDS = [
+  {key:'date', label:'日付（必須）', names:['日付','利用日','取引日','年月日','支払日','date']},
+  {key:'type', label:'種別（収入・支出）', names:['種別','収入/支出','収支','収支区分','入出金区分','type']},
+  {key:'amount', label:'金額・出金額（必須）', names:['金額','利用金額','支払金額','出金額','出金','引出','支払総額','支出','amount']},
+  {key:'income', label:'入金額', names:['入金額','入金','預入','収入']},
+  {key:'member', label:'誰が', names:['誰が','メンバー','利用者','カード会員様名','カード会員']},
+  {key:'payment', label:'支払い方法', names:['支払い方法','支払方法','決済方法','保有金融機関','口座']},
+  {key:'category', label:'カテゴリ', names:['カテゴリ','カテゴリー','大項目','費目','分類','category']},
+  {key:'memo', label:'メモ', names:['内容','利用店名','利用先','店名','摘要','メモ','備考','memo']}
+];
+const imp = {sheets:[], table:[], cols:{}, defaults:{}, valueMap:{}, rows:[], fixed:[], importId:'', seq:0};
+
+// 全角・半角の違いと空白を吸収する
+function impNorm(v){ return String(v==null?'':v).normalize('NFKC').replace(/\s+/g,'').toLowerCase(); }
+const impEl = id=>document.getElementById(id);
+
+// 日付を yyyy-MM-dd に揃える。年がない・実在しない日付は '' を返す（推測で補わない）
+function impParseDate(v){
+  const s = String(v).normalize('NFKC').trim();
+  let m = s.match(/^(\d{4})\s*[\/\-.年]\s*(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})(?!\d)/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  let y;
+  if(m){ y = Number(m[1]); }
+  else {
+    m = s.match(/^(?:令和|R)\s*(\d{1,2}|元)\s*[\/\-.年]\s*(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})(?!\d)/i);
+    if(!m) return '';
+    y = 2018 + (m[1]==='元' ? 1 : Number(m[1]));
+  }
+  const mo = Number(m[2]), d = Number(m[3]);
+  const t = new Date(Date.UTC(y, mo-1, d));
+  if(y<1990 || y>2100 || t.getUTCMonth()!==mo-1 || t.getUTCDate()!==d) return '';
+  return t.toISOString().slice(0,10);
+}
+
+// 金額を数値にする。空欄は null、読み取れない時は NaN
+function impParseAmount(v){
+  let s = String(v).normalize('NFKC').replace(/[\s,円¥\\]/g,'');
+  if(s==='') return null;
+  let sign = 1;
+  if(/^\(.*\)$/.test(s)){ sign = -1; s = s.slice(1,-1); }
+  if(/^[-−‐–▲△]/.test(s)){ sign = -sign; s = s.slice(1); }
+  s = s.replace(/^\+/,'');
+  return /^\d+(\.0+)?$/.test(s) ? sign*Number(s) : NaN;
+}
+
+// "" で囲まれた値の中の区切り文字・改行にも対応したCSVの読み取り
+function impParseCsv(text){
+  const head = text.slice(0, 5000);
+  const count = c=>head.split(c).length;
+  const sep = count('\t')>count(',') ? '\t' : (count(';')>count(',') ? ';' : ',');
+  const rows = []; let row = [], cell = '', quoted = false;
+  for(let i=0;i<text.length;i++){
+    const ch = text[i];
+    if(quoted){
+      if(ch==='"'){ if(text[i+1]==='"'){ cell += '"'; i++; } else quoted = false; }
+      else cell += ch;
+    } else if(ch==='"' && cell===''){ quoted = true; }
+    else if(ch===sep){ row.push(cell); cell = ''; }
+    else if(ch==='\n' || ch==='\r'){
+      if(ch==='\r' && text[i+1]==='\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += ch;
+  }
+  if(cell!=='' || row.length){ row.push(cell); rows.push(row); }
+  return rows;
+}
+
+// 日本のCSVはShift_JISが多いため、UTF-8として正しくない時はShift_JISとして読む
+function impDecode(buf){
+  const b = new Uint8Array(buf);
+  if(b[0]===0xFF && b[1]===0xFE) return new TextDecoder('utf-16le').decode(buf);
+  if(b[0]===0xFE && b[1]===0xFF) return new TextDecoder('utf-16be').decode(buf);
+  try { return new TextDecoder('utf-8', {fatal:true}).decode(buf); }
+  catch(e){ return new TextDecoder('shift_jis').decode(buf); }
+}
+
+// Excelを読む部品（SheetJS）は容量が大きいので、Excelを選んだ時だけ読み込む。
+// integrityで中身を照合し、配布元で改変された場合は実行しない
+let impXlsxPromise = null;
+function impLoadXlsx(){
+  if(window.XLSX) return Promise.resolve();
+  if(!impXlsxPromise){
+    impXlsxPromise = new Promise((resolve, reject)=>{
+      const el = document.createElement('script');
+      el.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+      el.integrity = 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT';
+      el.crossOrigin = 'anonymous';
+      el.onload = resolve;
+      el.onerror = ()=>{ impXlsxPromise = null; el.remove(); reject(new Error('Excelを読む部品を取得できませんでした。通信環境を確認してください')); };
+      document.head.appendChild(el);
+    });
+  }
+  return impXlsxPromise;
+}
+
+function impReadXlsx(buf){
+  let wb;
+  try { wb = XLSX.read(buf, {cellNF:true, cellHTML:false}); }
+  catch(e){ throw new Error(/password|encrypt/i.test(e.message) ? 'パスワード付きのExcelは読み取れません。パスワードを外してから選んでください' : 'Excelファイルを読み取れませんでした'); }
+  const date1904 = !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
+  const pad = n=>String(n).padStart(2,'0');
+  return wb.SheetNames.map(name=>{
+    const ws = wb.Sheets[name], rows = [];
+    Object.keys(ws).forEach(addr=>{
+      if(addr[0]==='!') return;
+      const cell = ws[addr], pos = XLSX.utils.decode_cell(addr);
+      let v = cell.v==null ? '' : String(cell.v);
+      // 日付はExcel内部では連番の数値なので、表示形式が日付のセルだけ年月日に直す
+      if(cell.t==='n' && cell.z && XLSX.SSF.is_date(cell.z)){
+        const d = XLSX.SSF.parse_date_code(cell.v, {date1904});
+        if(d && d.y>1901) v = `${d.y}-${pad(d.m)}-${pad(d.d)}`;
+      }
+      (rows[pos.r] = rows[pos.r] || [])[pos.c] = v;
+    });
+    return {name, rows: Array.from(rows, r=>Array.from(r||[], v=>v==null?'':v))};
+  });
+}
+
+function openImport(){
+  imp.seq++;
+  impEl('imp-file').value = '';
+  impEl('imp-map').style.display = 'none';
+  impHidePreview();
+  renderImportLast();
+}
+
+function impHidePreview(){ impEl('imp-preview').style.display = 'none'; imp.rows = []; }
+
+function renderImportLast(){
+  let last = null;
+  try { last = JSON.parse(localStorage.getItem('kakeibo_last_import')); } catch(e){}
+  impEl('imp-last').style.display = last ? 'block' : 'none';
+  if(last) impEl('imp-last-text').textContent = `前回の取り込み：${last.at}（${last.count}件）`;
+}
+
+async function onImportFile(file){
+  const seq = ++imp.seq;
+  impEl('imp-map').style.display = 'none';
+  impHidePreview();
+  if(!file) return;
+  try {
+    if(file.size > 10*1024*1024) throw new Error('ファイルが大きすぎます（10MBまで）');
+    const buf = await file.arrayBuffer();
+    const b = new Uint8Array(buf);
+    // 拡張子ではなく中身で判別する（xlsxはPK、xlsはD0CFで始まる）
+    const isExcel = (b[0]===0x50 && b[1]===0x4B) || (b[0]===0xD0 && b[1]===0xCF);
+    let sheets;
+    if(isExcel){ showToast('Excelを読み取っています…'); await impLoadXlsx(); sheets = impReadXlsx(buf); }
+    else sheets = [{name:'CSV', rows: impParseCsv(impDecode(buf))}];
+    if(seq !== imp.seq) return; // 読み取り中に別のファイルが選ばれた
+    imp.sheets = sheets.filter(s=>s.rows.some(r=>r.some(v=>String(v).trim()!=='')));
+    if(!imp.sheets.length) throw new Error('ファイルにデータがありません');
+    const sel = impEl('imp-sheet');
+    sel.innerHTML = '';
+    imp.sheets.forEach((s,i)=>sel.add(new Option(s.name, i)));
+    impEl('imp-sheet-field').style.display = imp.sheets.length>1 ? 'block' : 'none';
+    onImportSheet();
+    impEl('imp-map').style.display = 'block';
+  } catch(err){ if(seq === imp.seq) showToast(err.message); }
+}
+
+// 見出しの行から、各項目に使う列を推測する。同じ列は1回だけ使う
+function impGuessCols(header){
+  const names = header.map(impNorm), used = {}, cols = {};
+  [(a,b)=>a===b, (a,b)=>a.includes(b) && !/残高|手数料/.test(a)].forEach(match=>{
+    IMPORT_FIELDS.forEach(f=>{
+      if(cols[f.key]!==undefined) return;
+      for(const n of f.names){
+        const i = names.findIndex((h,idx)=>h && !used[idx] && match(h, impNorm(n)));
+        if(i>=0){ cols[f.key] = i; used[i] = true; return; }
+      }
+    });
+  });
+  return cols;
+}
+
+function onImportSheet(){
+  imp.table = imp.sheets[Number(impEl('imp-sheet').value)||0].rows;
+  // 明細の上に利用者名などの行が付くことがあるため、先頭20行から最も見出しらしい行を探す
+  let best = -1, score = 1;
+  imp.table.slice(0,20).forEach((r,i)=>{
+    const n = Object.keys(impGuessCols(r)).length;
+    if(n>score){ best = i; score = n; }
+  });
+  const sel = impEl('imp-header');
+  sel.innerHTML = '';
+  sel.add(new Option('見出しなし（1行目からデータ）', -1));
+  imp.table.slice(0,20).forEach((r,i)=>sel.add(new Option(`${i+1}行目：${r.filter(v=>v!=='').join(' / ').slice(0,40)}`, i)));
+  sel.value = best;
+  onImportHeader();
+}
+
+// 同じ見出しのファイル（毎月のカード明細など）では、前回取り込んだ時の選び方を使う。この端末の中にだけ保存する
+function impFormatKey(){
+  const h = Number(impEl('imp-header').value);
+  return h>=0 ? imp.table[h].map(impNorm).join('|') : '';
+}
+function impLoadFormats(){
+  try { return JSON.parse(localStorage.getItem('kakeibo_import_formats')) || {}; } catch(e){ return {}; }
+}
+function impSaveFormat(){
+  const key = impFormatKey();
+  if(!key) return;
+  const all = impLoadFormats();
+  const old = all[key] || {};
+  all[key] = {cols:imp.cols, defaults:imp.defaults, valueMap:Object.assign({}, old.valueMap, imp.valueMap)};
+  localStorage.setItem('kakeibo_import_formats', JSON.stringify(all));
+}
+
+function onImportHeader(){
+  const saved = impLoadFormats()[impFormatKey()] || {cols:null, defaults:{}, valueMap:{}};
+  const h = Number(impEl('imp-header').value);
+  const header = h>=0 ? imp.table[h] : [];
+  imp.cols = saved.cols ? Object.assign({}, saved.cols) : impGuessCols(header);
+  const width = imp.table.reduce((a,r)=>Math.max(a, r.length), 0);
+  const wrap = impEl('imp-cols');
+  wrap.innerHTML = '';
+  IMPORT_FIELDS.forEach(f=>{
+    const sel = impField(wrap, f.label);
+    sel.add(new Option('（使わない）', ''));
+    for(let i=0;i<width;i++) sel.add(new Option(`${i+1}列目${header[i]?'：'+header[i]:''}`, i));
+    sel.value = imp.cols[f.key]===undefined ? '' : imp.cols[f.key];
+    sel.onchange = ()=>{
+      if(sel.value==='') delete imp.cols[f.key]; else imp.cols[f.key] = Number(sel.value);
+      impGuessSign(); renderImportValues();
+    };
+  });
+
+  const sample = impEl('imp-sample');
+  sample.innerHTML = '<table>' + imp.table.slice(Math.max(0,h), Math.max(0,h)+4).map((r,i)=>
+    `<tr class="${h>=0&&i===0?'head':''}">${Array.from({length:Math.min(width,20)}, (_,c)=>`<td>${escapeHtml(r[c]||'')}</td>`).join('')}</tr>`).join('') + '</table>';
+
+  const box = impEl('imp-defaults');
+  box.innerHTML = '';
+  const cats = type=>state.masters.categories.filter(c=>c.type===type).map(c=>c.name);
+  [['member','誰が',state.masters.members.map(m=>m.name),state.selMember],
+   ['payment','支払い方法',state.masters.paymentMethods.map(p=>p.name),state.selPayment],
+   ['支出','支出のカテゴリ',cats('支出'),'その他'],
+   ['収入','収入のカテゴリ',cats('収入'),'その他']].forEach(([key,label,names,first])=>{
+    const sel = impField(box, label);
+    names.forEach(n=>sel.add(new Option(n,n)));
+    if(names.includes(first)) sel.value = first;
+    if(names.includes(saved.defaults[key])) sel.value = saved.defaults[key];
+    imp.defaults[key] = sel.value;
+    sel.onchange = ()=>{ imp.defaults[key] = sel.value; impHidePreview(); };
+  });
+  // 前回選んだ後に名前の変更や削除があった項目は使わない
+  const current = {member:state.masters.members.map(m=>m.name), payment:state.masters.paymentMethods.map(p=>p.name), 支出:cats('支出'), 収入:cats('収入')};
+  imp.valueMap = {};
+  Object.keys(saved.valueMap).forEach(k=>{
+    if((current[k.split('|')[0]]||[]).includes(saved.valueMap[k])) imp.valueMap[k] = saved.valueMap[k];
+  });
+  impGuessSign();
+  renderImportValues();
+}
+
+function impField(parent, label){
+  const div = document.createElement('div');
+  div.className = 'form-field';
+  const lb = document.createElement('label'), sel = document.createElement('select');
+  lb.textContent = label;
+  sel.setAttribute('aria-label', label);
+  div.append(lb, sel);
+  parent.appendChild(div);
+  return sel;
+}
+
+// 金額の半分以上がマイナスなら「マイナス＝支出」の形式とみなす（カード明細の返金が少し混ざる程度なら支出のまま）
+function impGuessSign(){
+  const c = imp.cols.amount;
+  const nums = c===undefined ? [] : impDataRows().map(x=>impParseAmount(x.cells[c]||'')).filter(n=>n);
+  impEl('imp-sign').value = nums.length && nums.filter(n=>n<0).length*2 >= nums.length ? 'sign' : 'expense';
+}
+
+function impDataRows(){
+  const h = Number(impEl('imp-header').value);
+  return imp.table.map((cells,i)=>({cells, line:i+1})).slice(h+1).filter(x=>x.cells.some(v=>String(v).trim()!==''));
+}
+
+// 1行を取引の形に直す。読み取れない行は error に理由を入れる
+function impConvert(x){
+  const get = k=>imp.cols[k]===undefined ? '' : String(x.cells[imp.cols[k]]==null?'':x.cells[imp.cols[k]]).trim();
+  const r = {line:x.line, date:impParseDate(get('date')), memo:get('memo').replace(/\s+/g,' ').slice(0,200), rawCategory:get('category')};
+  const out = impParseAmount(get('amount')), inc = impParseAmount(get('income'));
+  const typeText = impNorm(get('type'));
+  if(!r.date){ r.error = get('date') ? `日付「${get('date').slice(0,20)}」を読み取れません` : '日付がありません'; return r; }
+  if(Number.isNaN(out) || Number.isNaN(inc)){ r.error = '金額を読み取れません'; return r; }
+  let amount = out;
+  if(imp.cols.type!==undefined){
+    r.type = /収入|入金|income/.test(typeText) ? '収入' : (/支出|出金|支払|expense/.test(typeText) ? '支出' : '');
+    if(!r.type){ r.error = `種別「${get('type').slice(0,20)}」が収入・支出のどちらか分かりません`; return r; }
+    amount = Math.abs(out || inc || 0);
+  } else if(imp.cols.income!==undefined){
+    if(out && inc){ r.error = '出金額と入金額の両方に金額があります'; return r; }
+    r.type = inc ? '収入' : '支出';
+    amount = inc || out;
+  } else if(impEl('imp-sign').value==='sign'){
+    r.type = out>0 ? '収入' : '支出';
+    amount = Math.abs(out||0);
+  } else r.type = '支出';
+  if(!amount){ r.error = '金額がありません'; return r; }
+  if(amount<0){ r.error = '金額がマイナスです（返金など）'; return r; }
+  r.amount = amount;
+  const pick = (kind, raw, names, fallback)=>{
+    if(!raw) return fallback;
+    return names.find(n=>impNorm(n)===impNorm(raw)) || imp.valueMap[kind+'|'+raw] || fallback;
+  };
+  r.member = pick('member', get('member'), state.masters.members.map(m=>m.name), imp.defaults.member);
+  r.paymentMethod = pick('payment', get('payment'), state.masters.paymentMethods.map(p=>p.name), imp.defaults.payment);
+  r.category = pick(r.type, r.rawCategory, state.masters.categories.filter(c=>c.type===r.type).map(c=>c.name), imp.defaults[r.type]);
+  return r;
+}
+
+// ファイルにあってアプリに登録されていない名前を、アプリのどの項目として扱うか選べるようにする
+function renderImportValues(){
+  impHidePreview();
+  const wrap = impEl('imp-values');
+  wrap.innerHTML = '';
+  const cats = type=>state.masters.categories.filter(c=>c.type===type).map(c=>c.name);
+  const kinds = {member:['誰が',state.masters.members.map(m=>m.name)], payment:['支払い方法',state.masters.paymentMethods.map(p=>p.name)],
+    支出:['支出カテゴリ',cats('支出')], 収入:['収入カテゴリ',cats('収入')]};
+  const found = {};
+  impDataRows().forEach(x=>{
+    const r = impConvert(x);
+    if(r.error) return;
+    [['member','member'],['payment','payment'],[r.type,'category']].forEach(([kind,col])=>{
+      const raw = imp.cols[col]===undefined ? '' : String(x.cells[imp.cols[col]]||'').trim();
+      if(raw && !kinds[kind][1].some(n=>impNorm(n)===impNorm(raw))) found[kind+'|'+raw] = [kind, raw];
+    });
+  });
+  const keys = Object.keys(found);
+  if(!keys.length) return;
+  const note = document.createElement('div');
+  note.className = 'imp-note';
+  note.textContent = 'アプリに登録されていない名前があります。どの項目として取り込むか選んでください。';
+  const grid = document.createElement('div');
+  grid.className = 'imp-grid';
+  wrap.append(note, grid);
+  keys.slice(0,100).forEach(key=>{
+    const [kind, raw] = found[key];
+    const sel = impField(grid, `${kinds[kind][0]}「${raw.slice(0,30)}」`);
+    sel.add(new Option('（上で選んだ内容にする）', ''));
+    kinds[kind][1].forEach(n=>sel.add(new Option(n,n)));
+    sel.value = imp.valueMap[key] || '';
+    sel.onchange = ()=>{ imp.valueMap[key] = sel.value; impHidePreview(); };
+  });
+}
+
+// 登録済みの取引と、日付・種別・金額が同じものを「重複の可能性あり」とする。
+// 手入力の記録はメモが空のことが多いため、メモはどちらかが空なら同じとみなす。同じ記録1件につき1行だけ対応させる
+function impMarkDuplicates(rows, keys){
+  const rest = {};
+  keys.forEach(k=>{ const id = [k.date,k.type,k.amount].join('|'); (rest[id] = rest[id]||[]).push(impNorm(k.memo)); });
+  [(a,b)=>a===b, (a,b)=>!a||!b].forEach(same=>{
+    rows.forEach(r=>{
+      if(r.error || r.dup) return;
+      const list = rest[[r.date,r.type,r.amount].join('|')] || [];
+      const i = list.findIndex(m=>same(m, impNorm(r.memo)));
+      if(i>=0){ list.splice(i,1); r.dup = true; }
+    });
+  });
+}
+
+function checkImport(){
+  if(imp.cols.date===undefined || (imp.cols.amount===undefined && imp.cols.income===undefined)){ showToast('日付と金額の列を選んでください'); return; }
+  const rows = impDataRows().map(impConvert);
+  const good = rows.filter(r=>!r.error);
+  if(!good.length){ showToast('取り込める行がありません：' + (rows[0] ? rows[0].error : 'データがありません')); return; }
+  if(good.length>IMPORT_MAX_ROWS){ showToast(`一度に取り込めるのは${IMPORT_MAX_ROWS}件までです（${good.length}件あります）`); return; }
+  if(!good.every(r=>r.member && r.paymentMethod && r.category)){ showToast('先に設定画面でメンバー・支払い方法・カテゴリを登録してください'); return; }
+  const dates = good.map(r=>r.date).sort();
+  const seq = imp.seq;
+  const btn = impEl('imp-check-btn');
+  btn.disabled = true; btn.textContent = '登録済みの記録と照合中…';
+  impHidePreview();
+  const hidden = imp.rows;
+  Promise.all([apiCall('getTransactionKeys', {from:dates[0], to:dates[dates.length-1]}), apiCall('getFixedCosts', {})]).then(([keys, fixed])=>{
+    if(seq!==imp.seq || imp.rows!==hidden) return; // 照合中に設定が変わったら、古い結果は表示しない
+    impMarkDuplicates(rows, keys);
+    // カテゴリやメンバーの名前が変わって、今は選べなくなっている固定費は除く
+    imp.fixed = fixed.list.filter(f=>state.masters.categories.some(c=>c.type==='支出' && c.name===f.category) && state.masters.members.some(m=>m.name===f.member));
+    good.forEach(r=>{ r.baseMember = r.member; });
+    impApplyShops(good);
+    rows.forEach(r=>{ r.on = !r.error && !r.dup; });
+    imp.rows = rows;
+    // 番号は確認1回につき1つ。同じ内容を再送しても二重に登録されないようにする
+    imp.importId = Array.from(crypto.getRandomValues(new Uint8Array(12)), b=>b.toString(16).padStart(2,'0')).join('');
+    renderImportPreview();
+    impEl('imp-preview').style.display = 'block';
+    impEl('imp-preview').scrollIntoView({behavior:'smooth'});
+  }).catch(()=>{}).then(()=>{ btn.disabled = false; btn.textContent = '内容を確認する'; });
+}
+
+// 店（メモ）ごとに前回選んだ内容。この端末の中にだけ保存する
+// cat: 「種別|店」→カテゴリ、fixed: 「店|誰が」→{固定費のID, 金額}
+function impLoadShops(){
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem('kakeibo_import_shops')); } catch(e){}
+  return {cat:(v&&v.cat)||{}, fixed:(v&&v.fixed)||{}};
+}
+
+function impSetFixed(r, f){ r.fixedId = f.id; r.category = f.category; r.member = f.member; }
+function impSetCategory(r, name){ r.fixedId = ''; r.category = name; r.member = r.baseMember; }
+
+function impApplyShops(rows){
+  const shops = impLoadShops();
+  const groups = {};
+  rows.forEach(r=>{
+    if(!r.memo) return;
+    const name = shops.cat[r.type+'|'+impNorm(r.memo)];
+    // ファイルにカテゴリが書かれている行は、そちらを優先する
+    if(name && !r.rawCategory && state.masters.categories.some(c=>c.type===r.type && c.name===name)){ r.category = name; r.remembered = true; }
+    if(r.type==='支出'){ const k = impNorm(r.memo)+'|'+r.baseMember; (groups[k] = groups[k]||[]).push(r); }
+  });
+  Object.keys(groups).forEach(k=>{
+    const saved = shops.fixed[k], f = saved && imp.fixed.find(x=>x.id===saved.id);
+    if(!f) return;
+    // 同じ店の行が複数ある時は、前回と同じ金額の1行だけを固定費とみなす。決められない時は自動で選ばない
+    const hit = groups[k].length===1 ? groups[k] : groups[k].filter(r=>r.amount===saved.amount);
+    if(hit.length===1){ impSetFixed(hit[0], f); hit[0].remembered = true; }
+  });
+}
+
+// 取り込んだ行のうち、自分で選び直した行だけを覚える
+function impSaveShops(rows){
+  const shops = impLoadShops(), cats = {};
+  const own = rows.filter(r=>r.memo && (r.touched || r.linked));
+  own.filter(r=>!r.fixedId).forEach(r=>{
+    delete shops.fixed[impNorm(r.memo)+'|'+r.baseMember];
+    if(!r.rawCategory){ const k = r.type+'|'+impNorm(r.memo); (cats[k] = cats[k]||new Set()).add(r.category); }
+  });
+  // 同じ店で違うカテゴリを選んだ時は、どちらが普段の内容か分からないので覚えない
+  Object.keys(cats).forEach(k=>{ if(cats[k].size===1) shops.cat[k] = [...cats[k]][0]; });
+  rows.filter(r=>r.memo && r.fixedId).forEach(r=>{ shops.fixed[impNorm(r.memo)+'|'+r.baseMember] = {id:r.fixedId, amount:r.amount}; });
+  // 覚えられなくても取り込み自体は終わっているので、失敗扱いにしない
+  try { localStorage.setItem('kakeibo_import_shops', JSON.stringify(shops)); } catch(e){}
+}
+
+// Code.gsの計算と同じ条件（支出で、カテゴリと「誰が」が一致）で、固定費として計算される行かを調べる
+function impFixedMatches(r){
+  return r.type==='支出' ? imp.fixed.filter(f=>f.category===r.category && f.member===r.member) : [];
+}
+
+function impFixedTag(r){
+  const hit = impFixedMatches(r);
+  if(!hit.length) return '';
+  const auto = hit.filter(f=>f.autoUpdate).length;
+  const note = auto>1 ? '同じ条件の固定費が複数あり、二重に数えられます' : (auto ? '' : '自動更新OFFのため登録額で計算');
+  return `<span class="imp-tag fixed">固定費：${escapeHtml(hit.map(f=>f.name).join('・'))}${note?`（${note}）`:''}</span>`;
+}
+
+function renderImportSummary(){
+  const on = imp.rows.filter(r=>r.on);
+  const sum = t=>on.filter(r=>r.type===t).reduce((a,r)=>a+r.amount, 0);
+  const dup = imp.rows.filter(r=>r.dup).length, err = imp.rows.filter(r=>r.error).length;
+  const fixed = on.filter(r=>impFixedMatches(r).length).length;
+  const dates = on.map(r=>r.date).sort();
+  impEl('imp-summary').innerHTML = `<b>取り込む：${on.length}件</b>（支出 ${yen(sum('支出'))} ／ 収入 ${yen(sum('収入'))}）`
+    + (on.length ? `<br>期間：${dates[0]} 〜 ${dates[dates.length-1]}` : '')
+    + (fixed ? `<br>固定費として計算：${fixed}件（「固定費」の印がある行）` : '')
+    + (dup ? `<br>重複の可能性：${dup}件（最初は外してあります。別の記録ならチェックを入れてください）` : '')
+    + (err ? `<br>読み取れない行：${err}件（取り込みません。理由は一覧にあります）` : '')
+    + '<br>カテゴリを選ぶと、同じ店（メモ）でまだ選んでいない行も変わります。固定費は選んだ1行だけが変わります。';
+  const btn = impEl('imp-run-btn');
+  btn.textContent = `${on.length}件を取り込む`;
+  btn.disabled = !on.length;
+}
+
+// 「誰が」・固定費の印・選択欄を、行の今の内容に合わせる
+function impPaintRow(el, r){
+  el.querySelector('.imp-sub').textContent = `${r.member} ・ ${r.paymentMethod}${r.remembered?' ・ 前回の選択':''}`;
+  el.querySelector('.imp-fixed').innerHTML = impFixedTag(r);
+  el.querySelector('select').value = r.fixedId ? 'f:'+r.fixedId : 'c:'+r.category;
+}
+
+function renderImportPreview(){
+  const wrap = impEl('imp-rows');
+  const options = {};
+  ['支出','収入'].forEach(t=>{
+    options[t] = state.masters.categories.filter(c=>c.type===t).map(c=>`<option value="c:${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
+  });
+  if(imp.fixed.length){
+    options['支出'] = `<optgroup label="カテゴリ">${options['支出']}</optgroup><optgroup label="固定費">`
+      + imp.fixed.map(f=>`<option value="f:${escapeHtml(f.id)}">固定費：${escapeHtml(f.name)}（${escapeHtml(f.category)}・${escapeHtml(f.member)}）</option>`).join('') + '</optgroup>';
+  }
+  // 直す必要がある行に気付きやすいよう、読み取れない行・重複の可能性がある行を先に出す
+  const order = imp.rows.map((r,i)=>i).sort((a,b)=>{
+    const rank = r=>r.error?0:(r.dup?1:2);
+    return rank(imp.rows[a])-rank(imp.rows[b]) || a-b;
+  });
+  wrap.innerHTML = order.map(i=>{
+    const r = imp.rows[i];
+    if(r.error) return `<div class="imp-row off"><div class="imp-main">${r.line}行目：${escapeHtml(r.error)}${r.memo?`<div class="imp-sub">${escapeHtml(r.memo)}</div>`:''}</div></div>`;
+    return `<label class="imp-row ${r.on?'':'off'}" data-i="${i}"><input type="checkbox" ${r.on?'checked':''}>
+      <div class="imp-main">${r.date} ${escapeHtml(r.memo)}${r.dup?'<span class="imp-tag">重複の可能性</span>':''}
+        <div class="imp-sub"></div>
+        <select aria-label="カテゴリ・固定費">${options[r.type]}</select><div class="imp-fixed"></div></div>
+      <div class="imp-amt" style="color:var(--${r.type==='収入'?'income':'expense'})">${r.type==='収入'?'+':'-'}${yen(r.amount)}</div></label>`;
+  }).join('');
+  const items = Array.from(wrap.querySelectorAll('[data-i]'), el=>({el, r:imp.rows[Number(el.dataset.i)]}));
+  items.forEach(({el, r})=>{
+    const box = el.querySelector('input'), sel = el.querySelector('select');
+    impPaintRow(el, r);
+    box.onchange = ()=>{ r.on = box.checked; el.classList.toggle('off', !r.on); renderImportSummary(); };
+    sel.onchange = ()=>{
+      const id = sel.value.slice(2);
+      r.touched = true; r.remembered = false;
+      if(sel.value.startsWith('f:')){
+        impSetFixed(r, imp.fixed.find(f=>f.id===id));
+      } else {
+        impSetCategory(r, id);
+        // 同じ店の行も揃える。自分で選んだ行と、固定費にした行は変えない
+        let n = 0;
+        items.forEach(x=>{
+          const o = x.r;
+          if(o===r || o.touched || o.fixedId || !r.memo || impNorm(o.memo)!==impNorm(r.memo) || o.type!==r.type || o.rawCategory!==r.rawCategory) return;
+          if(o.category!==id) n++;
+          impSetCategory(o, id);
+          o.linked = true; o.remembered = false;
+          impPaintRow(x.el, o);
+        });
+        if(n) showToast(`同じ店の${n}件も変更しました`);
+      }
+      impPaintRow(el, r);
+      renderImportSummary();
+    };
+  });
+  renderImportSummary();
+}
+
+function runImport(){
+  const on = imp.rows.filter(r=>r.on);
+  if(!on.length) return;
+  const rows = on.map(r=>({date:r.date, type:r.type, member:r.member, paymentMethod:r.paymentMethod, category:r.category, amount:r.amount, memo:r.memo}));
+  const importId = imp.importId;
+  const at = new Date().toLocaleString('ja-JP', {dateStyle:'short', timeStyle:'short'});
+  // 保存中に内容を変えられないよう、画面全体の操作を止める
+  const sub = impEl('sub-import');
+  sub.inert = true;
+  const btn = impEl('imp-run-btn'), label = btn.textContent;
+  btn.textContent = '取り込み中…（画面を閉じないでください）';
+  apiCall('importTransactions', {importId, rows}).then(res=>{
+    localStorage.setItem('kakeibo_last_import', JSON.stringify({importId, count:res.count, at}));
+    impSaveFormat();
+    impSaveShops(on);
+    state.summaryStale = true;
+    openImport();
+    window.scrollTo(0,0);
+    showToast(`${res.count}件を取り込みました`);
+  }).catch(()=>{ btn.textContent = label; }).then(()=>{ sub.inert = false; });
+}
+
+function undoImport(){
+  let last = null;
+  try { last = JSON.parse(localStorage.getItem('kakeibo_last_import')); } catch(e){}
+  if(!last || !confirm(`${last.at}に取り込んだ${last.count}件を削除します。取り込んだ後に編集した内容も消え、元に戻せません。よろしいですか？`)) return;
+  runSaving(impEl('imp-undo-btn'), apiCall('undoImport', {importId:last.importId})).then(res=>{
+    localStorage.removeItem('kakeibo_last_import');
+    state.summaryStale = true;
+    impHidePreview();
+    renderImportLast();
+    showToast(`${res.count}件を取り消しました`);
+  }).catch(()=>{});
+}
+
+function downloadImportTemplate(){
+  const d = todayStr();
+  const m = (state.masters.members[0]||{}).name || '', p = (state.masters.paymentMethods[0]||{}).name || '';
+  const c = t=>(state.masters.categories.find(x=>x.type===t)||{}).name || '';
+  const q = v=>'"' + String(v).replace(/"/g,'""') + '"';
+  const lines = [['日付','種別','誰が','支払い方法','カテゴリ','金額','メモ'], [d,'支出',m,p,c('支出'),1000,'見本（消してから使ってください）'], [d,'収入',m,p,c('収入'),200000,'見本（消してから使ってください）']];
+  // 先頭の目印（BOM）は、WindowsのExcelで開いた時の文字化けを防ぐため
+  const blob = new Blob(['\uFEFF' + lines.map(r=>r.map(q).join(',')).join('\r\n') + '\r\n'], {type:'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '家計簿_取り込み見本.csv';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 10000);
+}
+
 /* ================= 設定ハブ：画面切り替え ================= */
 function openSettingsSub(name){
   document.querySelectorAll('.settings-sub').forEach(el=>el.style.display='none');
@@ -1425,6 +2055,7 @@ function openSettingsSub(name){
   if(name==='member'){ renderMemberList(); }
   if(name==='payment'){ renderPaymentList(); }
   if(name==='closing'){ renderClosingDaySelect(); }
+  if(name==='import'){ openImport(); }
   if(name==='apiurl'){ document.getElementById('api-url-input').value = getApiUrl(); }
 }
 
@@ -1447,7 +2078,7 @@ function openFixedCostSettings(fromInput){
 
 // 固定費を変更した後に入力画面へ戻った時、残高を最新の金額に更新する
 function refreshInputSummary(){
-  state.fixedCostChanged = false;
+  state.summaryStale = false;
   const before = JSON.stringify(state.txCache);
   apiCall('getTransactions', {monthKey: state.inputMonthKey}).then(data=>{
     // 通信中に支出の記録・取り消しがあった場合は、古い内容で上書きしない
@@ -1455,7 +2086,7 @@ function refreshInputSummary(){
     state.txCache = data;
     renderSummary();
     renderRecentList();
-  }).catch(()=>{ state.fixedCostChanged = true; });
+  }).catch(()=>{ state.summaryStale = true; });
 }
 
 /* ================= 画面切り替え ================= */
@@ -1465,7 +2096,7 @@ function switchScreen(name){
   document.querySelectorAll('.bottom-nav button').forEach(b=>b.classList.toggle('active', b.dataset.screen===name));
   if(name==='history'){ fillFilterSelects(); loadHistory(); }
   if(name==='report'){ loadReport(); }
-  if(name==='input' && state.fixedCostChanged){ refreshInputSummary(); }
+  if(name==='input' && state.summaryStale){ refreshInputSummary(); }
 }
 
 /* ================= イベント登録 ================= */
@@ -1589,6 +2220,15 @@ function bindEvents(){
     });
   };
 
+  document.getElementById('imp-file').onchange = (e)=>onImportFile(e.target.files[0]);
+  document.getElementById('imp-template-btn').onclick = downloadImportTemplate;
+  document.getElementById('imp-sheet').onchange = onImportSheet;
+  document.getElementById('imp-header').onchange = onImportHeader;
+  document.getElementById('imp-sign').onchange = renderImportValues;
+  document.getElementById('imp-check-btn').onclick = checkImport;
+  document.getElementById('imp-run-btn').onclick = runImport;
+  document.getElementById('imp-undo-btn').onclick = undoImport;
+
   document.getElementById('api-url-save-btn').onclick = ()=>{
     const v = document.getElementById('api-url-input').value.trim();
     if(!v){ showToast('URLを入力してください'); return; }
@@ -1687,7 +2327,7 @@ function bindEvents(){
     const action = state.editingFixedCostId ? 'updateFixedCost' : 'addFixedCost';
     const btn = document.getElementById('fc-save-btn');
     runSaving(btn, apiCall(action, payload)).then(()=>{
-      state.fixedCostChanged = true;
+      state.summaryStale = true;
       document.getElementById('overlay-fixedcost-edit').classList.remove('show');
       renderFixedCostTable();
       showToast('保存しました');
@@ -1696,7 +2336,7 @@ function bindEvents(){
   document.getElementById('fc-delete-btn').onclick = ()=>{
     if(!confirm('この固定費を削除しますか？')) return;
     apiCall('deleteFixedCost', {id: state.editingFixedCostId}).then(()=>{
-      state.fixedCostChanged = true;
+      state.summaryStale = true;
       document.getElementById('overlay-fixedcost-edit').classList.remove('show');
       renderFixedCostTable();
       showToast('削除しました');

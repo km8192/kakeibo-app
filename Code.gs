@@ -57,6 +57,10 @@ function handleRequest(action, params) {
       case 'updateTransaction': result = apiUpdateTransaction(params); break;
       case 'deleteTransaction': result = apiDeleteTransaction(params); break;
 
+      case 'getTransactionKeys': result = apiGetTransactionKeys(params); break;
+      case 'importTransactions': result = apiImportTransactions(params); break;
+      case 'undoImport': result = apiUndoImport(params); break;
+
       case 'getMasters': result = apiGetMasters(); break;
 
       case 'addCategory': result = apiAddCategory(params); break;
@@ -579,6 +583,103 @@ function apiDeleteTransaction(p) {
   var monthKey = getFiscalMonth(row['日付'], closingDay).key;
   deleteRowByRowNumber(SHEETS.TRANSACTIONS, row.__row);
   return { transactions: apiGetTransactions({ monthKey: monthKey }) };
+}
+
+// ===== Excel・CSVからの取り込み =====
+
+var IMPORT_MAX_ROWS = 2000;
+
+// 取り込み前の重複チェック用に、指定期間（両端を含む）の取引の要点だけを返す
+function apiGetTransactionKeys(p) {
+  return getSheetData(SHEETS.TRANSACTIONS).rows.map(function (r) {
+    return { date: r['日付'] ? formatDate(r['日付']) : '', type: r['種別'], amount: Number(r['金額']) || 0, memo: String(r['メモ'] || '') };
+  }).filter(function (x) { return x.date >= p.from && x.date <= p.to; });
+}
+
+// 取り込みで作る取引のIDの先頭部分。再送時の二重登録の防止と、まとめて取り消す時の目印に使う
+function importIdPrefix(importId) {
+  if (!/^[A-Za-z0-9]{8,40}$/.test(String(importId || ''))) throw new Error('取り込み番号が正しくありません');
+  return 'ti_' + importId + '_';
+}
+
+// スプレッドシートが「=」で始まるメモを数式、「1/2」などを日付に自動変換しないよう、
+// 変換されうる文字で始まるメモには先頭に「'」を付けて文字列として書き込む（「'」自体は値に残らない）
+function toSafeText(value) {
+  var text = String(value || '').replace(/[\r\n\t]+/g, ' ').slice(0, 200);
+  return /^[^A-Za-zぁ-んァ-ヶ一-龠]/.test(text) || /^(true|false|[a-z]+[\s\-\/.]*\d)/i.test(text) ? "'" + text : text;
+}
+
+// 1件でも不正な行があれば何も書き込まずにエラーにする（一部だけ取り込まれた状態を作らない）
+function apiImportTransactions(p) {
+  var prefix = importIdPrefix(p.importId);
+  var list = p.rows || [];
+  if (list.length === 0) throw new Error('取り込む行がありません');
+  if (list.length > IMPORT_MAX_ROWS) throw new Error('一度に取り込めるのは' + IMPORT_MAX_ROWS + '件までです');
+
+  var masters = apiGetMasters();
+  var categories = {}, members = {}, payments = {};
+  masters.categories.forEach(function (c) { categories[c.type + '|' + c.name] = true; });
+  masters.members.forEach(function (m) { members[m.name] = true; });
+  masters.paymentMethods.forEach(function (m) { payments[m.name] = true; });
+
+  var now = formatDateTime(new Date());
+  var values = list.map(function (x, i) {
+    var amount = Number(x.amount);
+    var ok = /^\d{4}-\d{2}-\d{2}$/.test(x.date) && !isNaN(new Date(x.date).getTime()) &&
+      amount > 0 && amount === Math.floor(amount) && amount < 1e12 &&
+      categories[x.type + '|' + x.category] && members[x.member] && payments[x.paymentMethod];
+    if (!ok) throw new Error((i + 1) + '件目の内容が正しくありません');
+    var obj = {
+      'ID': prefix + (i + 1), '日付': x.date, '種別': x.type, '誰が': x.member, '支払い方法': x.paymentMethod,
+      'カテゴリ': x.category, '金額': amount, 'メモ': toSafeText(x.memo), '登録日時': now
+    };
+    return HEADERS[SHEETS.TRANSACTIONS].map(function (h) { return obj[h]; });
+  });
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    // 通信の再試行などで同じ取り込みが2回届いても、二重に登録しない
+    delete _sheetDataCache[SHEETS.TRANSACTIONS];
+    var already = getSheetData(SHEETS.TRANSACTIONS).rows.filter(function (r) { return String(r['ID']).indexOf(prefix) === 0; }).length;
+    if (already > 0) return { count: already };
+    var sheet = getSheetRef(SHEETS.TRANSACTIONS);
+    var start = sheet.getLastRow() + 1;
+    var lacking = start + values.length - 1 - sheet.getMaxRows();
+    if (lacking > 0) sheet.insertRowsAfter(sheet.getMaxRows(), lacking);
+    sheet.getRange(start, 1, values.length, values[0].length).setValues(values);
+    SpreadsheetApp.flush();
+    delete _sheetDataCache[SHEETS.TRANSACTIONS];
+  } finally {
+    lock.releaseLock();
+  }
+  return { count: values.length };
+}
+
+// 指定した取り込みで登録した取引だけを、まとめて削除する
+function apiUndoImport(p) {
+  var prefix = importIdPrefix(p.importId);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    delete _sheetDataCache[SHEETS.TRANSACTIONS];
+    var targets = getSheetData(SHEETS.TRANSACTIONS).rows.filter(function (r) { return String(r['ID']).indexOf(prefix) === 0; })
+      .map(function (r) { return r.__row; });
+    var sheet = getSheetRef(SHEETS.TRANSACTIONS);
+    // 行番号がずれないよう下から順に、連続した行はまとめて削除する
+    var end = targets.length - 1;
+    while (end >= 0) {
+      var begin = end;
+      while (begin > 0 && targets[begin - 1] === targets[begin] - 1) begin--;
+      sheet.deleteRows(targets[begin], end - begin + 1);
+      end = begin - 1;
+    }
+    SpreadsheetApp.flush();
+    delete _sheetDataCache[SHEETS.TRANSACTIONS];
+    return { count: targets.length };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ===== マスタ一括取得 =====
