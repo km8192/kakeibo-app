@@ -52,6 +52,9 @@
   .bar-track{height:10px;border-radius:6px;background:var(--border);overflow:hidden;}
   .bar-fill{height:100%;background:var(--accent);border-radius:6px;transition:width .25s;}
   .bar-fill.over{background:var(--warn);}
+  .fc-shortcut{display:flex;align-items:center;gap:6px;width:100%;min-height:40px;margin:4px 0 -10px;padding:0;
+    border:none;background:none;color:var(--accent);font-size:14px;font-weight:600;text-align:left;cursor:pointer;}
+  .fc-shortcut .chev{margin-left:auto;}
 
   .chip-row{display:flex;gap:8px;overflow-x:auto;padding:10px 0 2px;scrollbar-width:none;}
   .chip-row::-webkit-scrollbar{display:none;}
@@ -233,6 +236,7 @@
         </div>
         <div class="bar-track"><div class="bar-fill" id="budget-bar" style="width:0%"></div></div>
       </div>
+      <button class="fc-shortcut" id="fc-shortcut-btn" type="button"><i class="ti ti-receipt"></i>固定費を見る・編集する<i class="ti ti-chevron-right chev"></i></button>
     </div>
 
     <h2 class="section-title">誰が</h2>
@@ -335,7 +339,7 @@
     </div>
 
     <div id="sub-fixedcost" class="settings-sub" style="display:none;">
-      <button class="back-btn" data-back>← 設定に戻る</button>
+      <button class="back-btn" id="fc-back-btn">← 設定に戻る</button>
       <div class="filter-row">
         <select id="fc-filter-payment"><option value="">支払い方法：すべて</option></select>
       </div>
@@ -574,6 +578,7 @@ const state = {
   editingTxId: null,
   editingCategoryId: null,
   editingFixedCostId: null,
+  fixedCostChanged: false, // 固定費を変更し、入力画面の残高がまだ古い状態かどうか
   editingCatIcon: 'ti-dots'
 };
 
@@ -1313,6 +1318,31 @@ function backToSettingsMenu(){
   document.getElementById('settings-menu').style.display='flex';
 }
 
+// 固定費設定を開く。入力画面のショートカットから開いた時は、戻るボタンで入力画面に戻れるようにする
+function openFixedCostSettings(fromInput){
+  const back = document.getElementById('fc-back-btn');
+  back.textContent = fromInput ? '← 入力に戻る' : '← 設定に戻る';
+  back.onclick = ()=>{
+    backToSettingsMenu();
+    if(fromInput) switchScreen('input');
+  };
+  openSettingsSub('fixedcost');
+  if(fromInput){ switchScreen('settings'); window.scrollTo(0, 0); }
+}
+
+// 固定費を変更した後に入力画面へ戻った時、残高を最新の金額に更新する
+function refreshInputSummary(){
+  state.fixedCostChanged = false;
+  const before = JSON.stringify(state.txCache);
+  apiCall('getTransactions', {monthKey: state.inputMonthKey}).then(data=>{
+    // 通信中に支出の記録・取り消しがあった場合は、古い内容で上書きしない
+    if(JSON.stringify(state.txCache) !== before) return;
+    state.txCache = data;
+    renderSummary();
+    renderRecentList();
+  }).catch(()=>{ state.fixedCostChanged = true; });
+}
+
 /* ================= 画面切り替え ================= */
 function switchScreen(name){
   document.querySelectorAll('.screen').forEach(el=>el.classList.remove('active'));
@@ -1320,6 +1350,7 @@ function switchScreen(name){
   document.querySelectorAll('.bottom-nav button').forEach(b=>b.classList.toggle('active', b.dataset.screen===name));
   if(name==='history'){ fillFilterSelects(); loadHistory(); }
   if(name==='report'){ loadReport(); }
+  if(name==='input' && state.fixedCostChanged){ refreshInputSummary(); }
 }
 
 /* ================= イベント登録 ================= */
@@ -1334,6 +1365,7 @@ function bindEvents(){
     renderSummary();
   };
 
+  document.getElementById('fc-shortcut-btn').onclick = ()=>openFixedCostSettings(true);
   document.getElementById('budget-block').onclick = (e)=>{
     if(e.target.closest('#budget-edit-btn')){ openBudgetEditOverlay(); return; }
     openWeeklyOverlay();
@@ -1396,7 +1428,9 @@ function bindEvents(){
 
   document.getElementById('settings-menu').onclick = (e)=>{
     const btn = e.target.closest('button[data-sub]');
-    if(btn) openSettingsSub(btn.dataset.sub);
+    if(!btn) return;
+    if(btn.dataset.sub==='fixedcost') openFixedCostSettings(false);
+    else openSettingsSub(btn.dataset.sub);
   };
   document.querySelectorAll('[data-back]').forEach(b=>b.onclick = backToSettingsMenu);
 
@@ -1538,6 +1572,7 @@ function bindEvents(){
     const action = state.editingFixedCostId ? 'updateFixedCost' : 'addFixedCost';
     const btn = document.getElementById('fc-save-btn');
     runSaving(btn, apiCall(action, payload)).then(()=>{
+      state.fixedCostChanged = true;
       document.getElementById('overlay-fixedcost-edit').classList.remove('show');
       renderFixedCostTable();
       showToast('保存しました');
@@ -1546,6 +1581,7 @@ function bindEvents(){
   document.getElementById('fc-delete-btn').onclick = ()=>{
     if(!confirm('この固定費を削除しますか？')) return;
     apiCall('deleteFixedCost', {id: state.editingFixedCostId}).then(()=>{
+      state.fixedCostChanged = true;
       document.getElementById('overlay-fixedcost-edit').classList.remove('show');
       renderFixedCostTable();
       showToast('削除しました');
