@@ -1213,7 +1213,9 @@ function openFixedCostEdit(item){
   fillSelect('fc-edit-member', state.masters.members.map(m=>m.name), item ? item.member : (state.masters.members[0]||{}).name);
   fillSelect('fc-edit-payment', state.masters.paymentMethods.map(p=>p.name), item ? item.paymentMethod : (state.masters.paymentMethods[0]||{}).name);
   fillSelect('fc-edit-category', state.masters.categories.filter(c=>c.type==='支出').map(c=>c.name), item ? item.category : '');
-  document.getElementById('fc-edit-amount').value = item ? item.amount : '';
+  // 今月の記録の合計（amount）ではなく登録済みの金額を出す（そのまま保存しても登録額が変わらないように）
+  // Code.gsが古いままでregisteredAmountが返ってこない場合は、従来通りamountを使う
+  document.getElementById('fc-edit-amount').value = item ? (item.registeredAmount !== undefined ? item.registeredAmount : item.amount) : '';
   document.getElementById('fc-edit-auto').checked = item ? item.autoUpdate : false;
   document.getElementById('fc-delete-btn').style.display = item ? 'block' : 'none';
   document.getElementById('overlay-fixedcost-edit').classList.add('show');

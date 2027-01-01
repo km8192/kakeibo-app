@@ -402,7 +402,7 @@ function computeSummaryForMonth(monthKey) {
 
   var fixedCostTotal = 0;
   getSheetData(SHEETS.FIXED_COSTS).rows.forEach(function (r) {
-    fixedCostTotal += Number(r['金額（月）']) || 0;
+    fixedCostTotal += effectiveFixedCostAmount(r, txRows);
   });
 
   // 支出＝「固定費に一致しない実際の支出」＋「登録済みの固定費合計」。
@@ -452,6 +452,26 @@ function getFixedCostPairs() {
     pairs[r['紐づけるカテゴリ'] + '|' + r['誰の']] = true;
   });
   return pairs;
+}
+
+// 固定費1件分の「ある会計月における実際の金額」を返す。
+// 自動更新ONの項目は、対応するカテゴリ×誰がの支出取引を、締め日までの会計月の範囲内で
+// 全件合計する（月に何度記録しても積算されるようにし、上書きにはしない）。
+// ただし該当する取引がまだ1件もない月は、固定費シートに登録済みの金額（月）を仮の金額として使う。
+// 自動更新OFFの項目は、固定費シートに保存されている金額（月）をそのまま使う。
+function effectiveFixedCostAmount(fixedCostRow, monthTxRows) {
+  var isAuto = (fixedCostRow['自動更新'] === true || fixedCostRow['自動更新'] === 'TRUE');
+  var registeredAmount = Number(fixedCostRow['金額（月）']) || 0;
+  if (!isAuto) return registeredAmount;
+  var total = 0;
+  var hasRecord = false;
+  monthTxRows.forEach(function (t) {
+    if (t['種別'] === '支出' && t['カテゴリ'] === fixedCostRow['紐づけるカテゴリ'] && t['誰が'] === fixedCostRow['誰の']) {
+      hasRecord = true;
+      total += Number(t['金額']) || 0;
+    }
+  });
+  return hasRecord ? total : registeredAmount;
 }
 
 function apiGetTransactions(params) {
@@ -519,23 +539,12 @@ function apiAddTransaction(p) {
     '登録日時': formatDateTime(new Date())
   });
 
-  if (p.type === '支出') {
-    applyFixedCostAutoUpdate(p.category, p.member, amount);
-  }
-
   var closingDay = getClosingDay();
   var monthKey = getFiscalMonth(p.date, closingDay).key;
+  // 固定費の自動更新ONの項目は、都度シートを書き換えるのではなく、読み取り時に
+  // その会計月の該当取引を積算して表示する（effectiveFixedCostAmount）ため、ここでの処理は不要
   // 画面の再描画に必要な情報をまとめて返し、保存直後にもう一度通信しなくて済むようにする
   return { id: id, transactions: apiGetTransactions({ monthKey: monthKey }) };
-}
-
-function applyFixedCostAutoUpdate(category, member, amount) {
-  var data = getSheetData(SHEETS.FIXED_COSTS);
-  data.rows.forEach(function (r) {
-    if (r['紐づけるカテゴリ'] === category && r['誰の'] === member && (r['自動更新'] === true || r['自動更新'] === 'TRUE')) {
-      updateRowByHeaders(SHEETS.FIXED_COSTS, r.__row, Object.assign({}, r, { '金額（月）': amount }));
-    }
-  });
 }
 
 function apiUpdateTransaction(p) {
@@ -708,6 +717,14 @@ function applyOrder(sheetName, ids) {
 
 function apiGetFixedCosts(params) {
   params = params || {};
+  var closingDay = getClosingDay();
+  var monthKey = getFiscalMonth(new Date(), closingDay).key;
+  var range = fiscalMonthRangeForKey(monthKey, closingDay);
+  var monthTxRows = getSheetData(SHEETS.TRANSACTIONS).rows.filter(function (r) {
+    var d = new Date(r['日付']);
+    return d.getTime() >= range.startDate.getTime() && d.getTime() <= range.endDate.getTime();
+  });
+
   var rows = getSheetData(SHEETS.FIXED_COSTS).rows;
   if (params.paymentMethod) {
     rows = rows.filter(function (r) { return r['支払い方法'] === params.paymentMethod; });
@@ -717,7 +734,9 @@ function apiGetFixedCosts(params) {
   var list = rows.map(function (r) {
     return {
       id: r['ID'], name: r['名称'], member: r['誰の'], paymentMethod: r['支払い方法'],
-      category: r['紐づけるカテゴリ'], amount: Number(r['金額（月）']) || 0,
+      category: r['紐づけるカテゴリ'], amount: effectiveFixedCostAmount(r, monthTxRows),
+      // 編集画面用。今月の記録の合計ではなく、シートに登録済みの金額をそのまま返す
+      registeredAmount: Number(r['金額（月）']) || 0,
       autoUpdate: (r['自動更新'] === true || r['自動更新'] === 'TRUE'), order: Number(r['表示順']) || 0
     };
   });
@@ -939,6 +958,8 @@ function apiGetReport(p) {
     return !fixedPairs[r['カテゴリ'] + '|' + r['誰が']];
   });
   var fixedCosts = getSheetData(SHEETS.FIXED_COSTS).rows;
+  // 自動更新ONの項目は、この会計月（monthKey）の範囲で実際に記録された取引を積算した金額にする
+  var fixedCostAmounts = fixedCosts.map(function (r) { return effectiveFixedCostAmount(r, allExpenseRows); });
 
   function groupBy(txKey, fcKey) {
     var map = {};
@@ -946,9 +967,9 @@ function apiGetReport(p) {
       var k = r[txKey];
       map[k] = (map[k] || 0) + (Number(r['金額']) || 0);
     });
-    fixedCosts.forEach(function (r) {
+    fixedCosts.forEach(function (r, i) {
       var k = r[fcKey];
-      map[k] = (map[k] || 0) + (Number(r['金額（月）']) || 0);
+      map[k] = (map[k] || 0) + fixedCostAmounts[i];
     });
     return Object.keys(map).map(function (k) { return { label: k, amount: map[k] }; })
       .filter(function (x) { return x.amount !== 0; })
