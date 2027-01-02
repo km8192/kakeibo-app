@@ -1097,7 +1097,7 @@ function loadOverview(){
 // ・固定費の「カテゴリ×誰が」に一致する支出は、変動費に入れない（固定費側の金額を使うので二重計上にならない）
 // ・自動更新ONの固定費は、その月の記録の合計を使う。記録がまだ無い月と、自動更新OFFの固定費は登録済みの金額を使う
 // getFixedCostsのamountは今月分の金額なので、ほかの月でも正しくなるよう、ここで表示する月の金額を計算し直す
-function buildOverview(transactions, fixedList, memberNames, categoryNames){
+function buildOverview(transactions, fixedList, memberNames, categoryNames, incomeCategoryNames){
   // 削除済みのメンバーの記録があれば「その他」の列にまとめ、合計がほかの画面とずれないようにする
   const OTHER = '\u0000other';
   const columnOf = name=> memberNames.includes(name) ? name : OTHER;
@@ -1110,15 +1110,19 @@ function buildOverview(transactions, fixedList, memberNames, categoryNames){
 
   const recorded = new Map(); // カテゴリ×誰が → この月の支出の合計
   const variable = new Map(); // カテゴリ → 人ごとの変動費
+  const incomeBy = new Map(); // 収入カテゴリ（収入元） → 人ごとの収入
+  const addTo = (map, category, col, amount)=>{
+    if(!map.has(category)) map.set(category, zero());
+    map.get(category)[col] += amount;
+  };
   transactions.forEach(t=>{
     const col = columnOf(t.member);
-    if(t.type==='収入'){ income[col] += t.amount; return; }
+    if(t.type==='収入'){ income[col] += t.amount; addTo(incomeBy, t.category, col, t.amount); return; }
     if(t.type!=='支出') return;
     const pair = pairOf(t.category, t.member);
     recorded.set(pair, (recorded.get(pair)||0) + t.amount);
     if(fixedPairs.has(pair)) return;
-    if(!variable.has(t.category)) variable.set(t.category, zero());
-    variable.get(t.category)[col] += t.amount;
+    addTo(variable, t.category, col, t.amount);
     variableTotal[col] += t.amount;
   });
 
@@ -1131,16 +1135,21 @@ function buildOverview(transactions, fixedList, memberNames, categoryNames){
   });
   columns.forEach(c=>{ balance[c.key] = income[c.key] - fixedTotal[c.key] - variableTotal[c.key]; });
 
-  // 変動費はカテゴリ設定の並び順。削除済みのカテゴリは最後に置く
-  const orderOf = name=>{ const i = categoryNames.indexOf(name); return i>=0 ? i : categoryNames.length; };
-  const variableRows = Array.from(variable, ([category, amounts])=>({category, amounts}))
-    .sort((a,b)=>orderOf(a.category)-orderOf(b.category));
-  return {columns, income, fixed, fixedTotal, variableRows, variableTotal, balance};
+  // 収入元と変動費はカテゴリ設定の並び順。削除済みのカテゴリは最後に置く
+  const toRows = (map, names)=>{
+    const orderOf = name=>{ const i = names.indexOf(name); return i>=0 ? i : names.length; };
+    return Array.from(map, ([category, amounts])=>({category, amounts}))
+      .sort((a,b)=>orderOf(a.category)-orderOf(b.category));
+  };
+  const incomeRows = toRows(incomeBy, incomeCategoryNames);
+  const variableRows = toRows(variable, categoryNames);
+  return {columns, income, incomeRows, fixed, fixedTotal, variableRows, variableTotal, balance};
 }
 
 function renderOverview(tx, fixedData){
   const ov = buildOverview(tx.list, fixedData.list, state.masters.members.map(m=>m.name),
-    state.masters.categories.filter(c=>c.type==='支出').map(c=>c.name));
+    state.masters.categories.filter(c=>c.type==='支出').map(c=>c.name),
+    state.masters.categories.filter(c=>c.type==='収入').map(c=>c.name));
   const keys = ov.columns.map(c=>c.key);
   const sum = o=>keys.reduce((s,k)=>s+o[k], 0);
   const band = (cls, label, total)=>`<tr class="ov-band ${cls}"><td colspan="${keys.length}"><div><span>${label}</span><span>${yen(total)}</span></div></td></tr>`;
@@ -1149,7 +1158,9 @@ function renderOverview(tx, fixedData){
   const empty = text=>`<tr><td colspan="${keys.length}" class="ov-empty">${text}</td></tr>`;
 
   let html = `<table style="min-width:${keys.length*130}px"><tr>` + ov.columns.map(c=>`<th>${escapeHtml(c.label)}</th>`).join('') + '</tr>';
-  html += band('income', '収入合計', sum(ov.income)) + totals('ov-total', '', ov.income);
+  const categoryRows = rows=>rows.map(r=>'<tr>' + keys.map(k=>cell(r.category, r.amounts[k])).join('') + '</tr>').join('');
+  html += band('income', '収入合計', sum(ov.income)) + categoryRows(ov.incomeRows);
+  html += ov.incomeRows.length ? totals('ov-total', '', ov.income) : empty('この月の収入はありません');
 
   html += band('fixed', '① 固定費', sum(ov.fixedTotal));
   // 固定費の並びは、固定費設定の画面（帯の順番と行の位置）に合わせる
@@ -1162,7 +1173,7 @@ function renderOverview(tx, fixedData){
   html += ov.fixed.length ? totals('subtotal', '小計 ', ov.fixedTotal) : empty('固定費は登録されていません');
 
   html += band('variable', '② 変動費（カテゴリ別）', sum(ov.variableTotal));
-  ov.variableRows.forEach(r=>{ html += '<tr>' + keys.map(k=>cell(r.category, r.amounts[k])).join('') + '</tr>'; });
+  html += categoryRows(ov.variableRows);
   html += ov.variableRows.length ? totals('subtotal', '小計 ', ov.variableTotal) : empty('この月の変動費はありません');
 
   html += band('balance', '③ 差し引き合計', sum(ov.balance)) + totals('ov-total', '', ov.balance) + '</table>';
