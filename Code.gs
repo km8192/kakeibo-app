@@ -418,8 +418,7 @@ function computeSummaryForMonth(monthKey) {
   var balance = income - expense;
   var availableBalance = income - fixedCostTotal;
 
-  var budgetRow = getSheetData(SHEETS.MONTHLY_BUDGET).rows.filter(function (r) { return normalizeYearMonthKey(r['年月']) === monthKey; })[0];
-  var budgetAmount = budgetRow ? Number(budgetRow['金額']) || 0 : 0;
+  var budgetAmount = getBudgetAmountForMonth(monthKey) || 0;
 
   return {
     monthKey: monthKey,
@@ -971,10 +970,24 @@ function apiGetAverageAmountsForMember(p) {
 
 // ===== 今月の予算（ざっくり） =====
 
+// その月に使うざっくり予算を返す。その月に設定がなければ、それより前で一番新しい月の設定を引き継ぐ。
+// 一度も設定していない（または最初に設定した月より前の）場合はnull。0円で保存した月からは「予算なし」を引き継ぐ。
+// 引き継いだ金額はシートには書き込まない（設定し直した月だけが行として残る）
+function getBudgetAmountForMonth(monthKey) {
+  var latestKey = '', amount = null;
+  getSheetData(SHEETS.MONTHLY_BUDGET).rows.forEach(function (r) {
+    var key = normalizeYearMonthKey(r['年月']);
+    // 「年月」は"2026-10"の形なので、文字の大小がそのまま月の前後になる
+    if (!/^\d{4}-\d{2}$/.test(key) || key > monthKey || key <= latestKey) return;
+    latestKey = key;
+    amount = Number(r['金額']) || 0;
+  });
+  return amount;
+}
+
 function apiGetMonthlyBudget(p) {
   var monthKey = p.monthKey;
-  var row = getSheetData(SHEETS.MONTHLY_BUDGET).rows.filter(function (r) { return normalizeYearMonthKey(r['年月']) === monthKey; })[0];
-  return { monthKey: monthKey, amount: row ? Number(row['金額']) || 0 : null, summary: computeSummaryForMonth(monthKey) };
+  return { monthKey: monthKey, amount: getBudgetAmountForMonth(monthKey), summary: computeSummaryForMonth(monthKey) };
 }
 
 function apiSetMonthlyBudget(p) {
@@ -1008,8 +1021,7 @@ function apiGetWeeklyBreakdown(p) {
   var closingDay = getClosingDay();
   var monthKey = p.monthKey;
   var range = fiscalMonthRangeForKey(monthKey, closingDay);
-  var budgetRow = getSheetData(SHEETS.MONTHLY_BUDGET).rows.filter(function (r) { return normalizeYearMonthKey(r['年月']) === monthKey; })[0];
-  var budgetAmount = budgetRow ? Number(budgetRow['金額']) || 0 : 0;
+  var budgetAmount = getBudgetAmountForMonth(monthKey) || 0;
 
   var totalDays = Math.round((range.endDate - range.startDate) / 86400000) + 1;
 
