@@ -47,9 +47,15 @@ function doPost(e) {
 function handleRequest(action, params) {
   _sheetDataCache = {}; // 1リクエストの中で同じシートを何度も読み直さないためのキャッシュ
   ensureSheets();
-  preloadSheetsBatch();
-  var result;
+  var result, lock = null;
   try {
+    // 書き込みは1件ずつ順番に行う（読んでから書くまでの間に、別の端末の操作で行がずれるのを防ぐ）。
+    // 取り込みと取り込みの取り消しは、それぞれの処理の中でロックする
+    if (/^(add|update|delete|reorder|set)/.test(String(action))) {
+      lock = LockService.getScriptLock();
+      lock.waitLock(30000);
+    }
+    preloadSheetsBatch();
     switch (action) {
       case 'getInitialData': result = apiGetInitialData(params); break;
       case 'getTransactions': result = apiGetTransactions(params); break;
@@ -65,6 +71,7 @@ function handleRequest(action, params) {
 
       case 'addCategory': result = apiAddCategory(params); break;
       case 'updateCategory': result = apiUpdateCategory(params); break;
+      case 'getCategoryUsage': result = apiGetCategoryUsage(params); break;
       case 'deleteCategory': result = apiDeleteCategory(params); break;
 
       case 'addMember': result = apiAddMember(params); break;
@@ -102,6 +109,11 @@ function handleRequest(action, params) {
     return jsonResponse({ ok: true, data: result });
   } catch (err) {
     return jsonResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+  } finally {
+    if (lock && lock.hasLock()) {
+      SpreadsheetApp.flush(); // 次の操作が書き込み前の内容を読まないよう、確定させてから解放する
+      lock.releaseLock();
+    }
   }
 }
 
@@ -185,6 +197,16 @@ function seedSheet(name, sheet) {
 
 function generateId(prefix) {
   return prefix + '_' + Utilities.getUuid();
+}
+
+// 追加する行のID。画面が付けた番号（requestId）があればそれを使い、通信の再試行で
+// 同じ追加が2回届いても、2回目は登録済みだと分かるようにする
+function idForAdd(prefix, p) {
+  return /^[A-Za-z0-9]{8,40}$/.test(String(p.requestId || '')) ? prefix + '_' + p.requestId : generateId(prefix);
+}
+
+function isAlreadyAdded(sheetName, id) {
+  return !!findRowById(getSheetData(sheetName).rows, id);
 }
 
 // ===== シート読み書き共通ヘルパー =====
@@ -529,18 +551,25 @@ function apiAddTransaction(p) {
   if (!p.date || !p.type || !p.member || !p.paymentMethod || !p.category || !amount || amount <= 0) {
     throw new Error('入力内容が不足しています');
   }
-  var id = generateId('t');
-  appendRowByHeaders(SHEETS.TRANSACTIONS, {
-    'ID': id,
-    '日付': p.date,
-    '種別': p.type,
-    '誰が': p.member,
-    '支払い方法': p.paymentMethod,
-    'カテゴリ': p.category,
-    '金額': amount,
-    'メモ': p.memo || '',
-    '登録日時': formatDateTime(new Date())
-  });
+  var id = idForAdd('t', p);
+  var data = getSheetData(SHEETS.TRANSACTIONS);
+  if (!findRowById(data.rows, id)) {
+    var added = {
+      'ID': id,
+      '日付': p.date,
+      '種別': p.type,
+      '誰が': p.member,
+      '支払い方法': p.paymentMethod,
+      'カテゴリ': p.category,
+      '金額': amount,
+      'メモ': p.memo || '',
+      '登録日時': formatDateTime(new Date())
+    };
+    appendRowByHeaders(SHEETS.TRANSACTIONS, added);
+    // 追加した分をメモリ上の一覧にも足し、シート全体の読み直しを省く
+    data.rows.push(added);
+    _sheetDataCache[SHEETS.TRANSACTIONS] = data;
+  }
 
   var closingDay = getClosingDay();
   var monthKey = getFiscalMonth(p.date, closingDay).key;
@@ -577,7 +606,8 @@ function apiUpdateTransaction(p) {
 function apiDeleteTransaction(p) {
   var data = getSheetData(SHEETS.TRANSACTIONS);
   var row = findRowById(data.rows, p.id);
-  if (!row) throw new Error('取引が見つかりません');
+  // すでに無い場合は削除済みとして扱う（通信の再試行で、同じ削除が2回届くことがあるため）
+  if (!row) return { transactions: apiGetTransactions({ monthKey: p.monthKey }) };
   var closingDay = getClosingDay();
   var monthKey = getFiscalMonth(row['日付'], closingDay).key;
   deleteRowByRowNumber(SHEETS.TRANSACTIONS, row.__row);
@@ -710,9 +740,40 @@ function nextOrder(sheetName) {
   return max + 1;
 }
 
+// 同じ種別に同じ名前のカテゴリがあると記録を区別できなくなるため、重複を防ぐ
+function checkCategoryName(rows, id, type, name) {
+  var used = rows.some(function (r) { return r['ID'] !== id && r['種別'] === type && String(r['カテゴリ名']) === name; });
+  if (used) throw new Error('「' + name + '」はすでにあります。別の名前にしてください');
+}
+
+// そのカテゴリを使っている記録と固定費の件数
+function apiGetCategoryUsage(p) {
+  var row = findRowById(getSheetData(SHEETS.CATEGORIES).rows, p.id);
+  if (!row) throw new Error('カテゴリが見つかりません');
+  return countCategoryUsage(row['種別'], String(row['カテゴリ名']));
+}
+
+function countCategoryUsage(type, name) {
+  return {
+    transactions: getSheetData(SHEETS.TRANSACTIONS).rows.filter(function (r) { return r['種別'] === type && String(r['カテゴリ']) === name; }).length,
+    fixedCosts: type !== '支出' ? 0 : getSheetData(SHEETS.FIXED_COSTS).rows.filter(function (r) { return String(r['紐づけるカテゴリ']) === name; }).length
+  };
+}
+
+// 条件に合う行の、指定した列の値だけを書き換える（列全体を1回でまとめて書き込む）
+function replaceInColumn(sheetName, header, isTarget, value) {
+  var rows = getSheetData(sheetName).rows;
+  if (!rows.some(isTarget)) return;
+  var values = rows.map(function (r) { return [isTarget(r) ? value : r[header]]; });
+  getSheetRef(sheetName).getRange(2, HEADERS[sheetName].indexOf(header) + 1, values.length, 1).setValues(values);
+  delete _sheetDataCache[sheetName];
+}
+
 function apiAddCategory(p) {
   if (!p.name || !p.type) throw new Error('カテゴリ名・種別は必須です');
-  var id = generateId('c');
+  var id = idForAdd('c', p);
+  if (isAlreadyAdded(SHEETS.CATEGORIES, id)) return apiGetMasters();
+  checkCategoryName(getSheetData(SHEETS.CATEGORIES).rows, id, p.type, String(p.name));
   appendRowByHeaders(SHEETS.CATEGORIES, {
     'ID': id, 'カテゴリ名': p.name, '種別': p.type, 'アイコン': p.icon || 'ti-dots',
     '表示順': nextOrder(SHEETS.CATEGORIES), '予算上限（月）': p.budgetLimit || ''
@@ -724,10 +785,27 @@ function apiUpdateCategory(p) {
   var data = getSheetData(SHEETS.CATEGORIES);
   var row = findRowById(data.rows, p.id);
   if (!row) throw new Error('カテゴリが見つかりません');
+  var oldName = String(row['カテゴリ名']), oldType = row['種別'];
+  var newName = p.name !== undefined ? String(p.name) : oldName;
+  var newType = p.type !== undefined ? p.type : oldType;
+  if (!newName) throw new Error('カテゴリ名は必須です');
+  if (newName !== oldName || newType !== oldType) checkCategoryName(data.rows, row['ID'], newType, newName);
+  if (newName !== oldName) {
+    var usage = countCategoryUsage(oldType, oldName);
+    if (newType !== oldType && usage.transactions + usage.fixedCosts > 0) {
+      throw new Error('使用中のカテゴリは、名前と種別を同時に変更できません');
+    }
+    // 過去の記録と固定費も新しい名前に揃える（揃えないと固定費とのつながりが切れ、二重に計算される）。
+    // カテゴリ自体は最後に変える。途中で失敗しても、もう一度保存すれば残りも揃う
+    replaceInColumn(SHEETS.TRANSACTIONS, 'カテゴリ', function (r) { return r['種別'] === oldType && String(r['カテゴリ']) === oldName; }, newName);
+    if (oldType === '支出') {
+      replaceInColumn(SHEETS.FIXED_COSTS, '紐づけるカテゴリ', function (r) { return String(r['紐づけるカテゴリ']) === oldName; }, newName);
+    }
+  }
   updateRowByHeaders(SHEETS.CATEGORIES, row.__row, {
     'ID': row['ID'],
-    'カテゴリ名': p.name !== undefined ? p.name : row['カテゴリ名'],
-    '種別': p.type !== undefined ? p.type : row['種別'],
+    'カテゴリ名': newName,
+    '種別': newType,
     'アイコン': p.icon !== undefined ? p.icon : row['アイコン'],
     '表示順': p.order !== undefined ? p.order : row['表示順'],
     '予算上限（月）': p.budgetLimit !== undefined ? (p.budgetLimit || '') : row['予算上限（月）']
@@ -747,7 +825,9 @@ function apiDeleteCategory(p) {
 
 function apiAddMember(p) {
   if (!p.name) throw new Error('メンバー名は必須です');
-  appendRowByHeaders(SHEETS.MEMBERS, { 'ID': generateId('m'), 'メンバー名': p.name, '表示順': nextOrder(SHEETS.MEMBERS) });
+  var id = idForAdd('m', p);
+  if (isAlreadyAdded(SHEETS.MEMBERS, id)) return apiGetMasters();
+  appendRowByHeaders(SHEETS.MEMBERS, { 'ID': id, 'メンバー名': p.name, '表示順': nextOrder(SHEETS.MEMBERS) });
   return apiGetMasters();
 }
 
@@ -763,6 +843,10 @@ function apiDeleteMember(p) {
   var data = getSheetData(SHEETS.MEMBERS);
   var row = findRowById(data.rows, p.id);
   if (!row) throw new Error('メンバーが見つかりません');
+  // 固定費だけが残ると、表に出ないまま計算され続けるため、先に片付けてもらう
+  var left = getSheetData(SHEETS.FIXED_COSTS).rows.filter(function (r) { return r['誰の'] === row['メンバー名']; }).length;
+  var sameName = data.rows.some(function (r) { return r['ID'] !== row['ID'] && r['メンバー名'] === row['メンバー名']; });
+  if (left > 0 && !sameName) throw new Error('固定費が' + left + '件あるため削除できません');
   deleteRowByRowNumber(SHEETS.MEMBERS, row.__row);
   return apiGetMasters();
 }
@@ -776,7 +860,9 @@ function apiReorderMembers(p) {
 
 function apiAddPaymentMethod(p) {
   if (!p.name) throw new Error('支払い方法名は必須です');
-  appendRowByHeaders(SHEETS.PAYMENT_METHODS, { 'ID': generateId('p'), '支払い方法名': p.name, '表示順': nextOrder(SHEETS.PAYMENT_METHODS) });
+  var id = idForAdd('p', p);
+  if (isAlreadyAdded(SHEETS.PAYMENT_METHODS, id)) return apiGetMasters();
+  appendRowByHeaders(SHEETS.PAYMENT_METHODS, { 'ID': id, '支払い方法名': p.name, '表示順': nextOrder(SHEETS.PAYMENT_METHODS) });
   return apiGetMasters();
 }
 
@@ -876,8 +962,10 @@ function apiGetFixedCosts(params) {
 
 function apiAddFixedCost(p) {
   if (!p.name || !p.member || !p.paymentMethod || !p.category) throw new Error('入力内容が不足しています');
+  var id = idForAdd('f', p);
+  if (isAlreadyAdded(SHEETS.FIXED_COSTS, id)) return apiGetFixedCosts({});
   appendRowByHeaders(SHEETS.FIXED_COSTS, {
-    'ID': generateId('f'), '名称': p.name, '誰の': p.member, '支払い方法': p.paymentMethod,
+    'ID': id, '名称': p.name, '誰の': p.member, '支払い方法': p.paymentMethod,
     '紐づけるカテゴリ': p.category, '金額（月）': Number(p.amount) || 0,
     '自動更新': !!p.autoUpdate, '表示順': nextOrder(SHEETS.FIXED_COSTS)
   });
@@ -888,6 +976,7 @@ function apiUpdateFixedCost(p) {
   var data = getSheetData(SHEETS.FIXED_COSTS);
   var row = findRowById(data.rows, p.id);
   if (!row) throw new Error('固定費が見つかりません');
+  if (p.name === '' || p.member === '' || p.paymentMethod === '' || p.category === '') throw new Error('入力内容が不足しています');
   updateRowByHeaders(SHEETS.FIXED_COSTS, row.__row, {
     'ID': row['ID'],
     '名称': p.name !== undefined ? p.name : row['名称'],

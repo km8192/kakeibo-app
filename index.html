@@ -161,6 +161,19 @@
   .menu-item{display:flex;justify-content:space-between;align-items:center;background:var(--card);border-radius:12px;
     padding:14px 16px;font-size:15px;border:none;text-align:left;}
   .menu-item i.chev{color:var(--sub);}
+  /* 使い方（説明書）：項目ごとに開閉する */
+  .guide-item{background:var(--card);border-radius:12px;margin-bottom:8px;padding:0 16px;font-size:14px;line-height:1.7;}
+  .guide-item summary{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:14px 0;font-size:15px;
+    line-height:1.4;cursor:pointer;list-style:none;}
+  .guide-item summary::-webkit-details-marker{display:none;}
+  .guide-item summary .chev{color:var(--sub);transition:transform .15s;}
+  .guide-item[open]{padding-bottom:4px;}
+  .guide-item[open] summary{font-weight:600;color:var(--accent);}
+  .guide-item[open] summary .chev{transform:rotate(180deg);}
+  .guide-item p,.guide-item ul,.guide-item ol{margin:0 0 12px;}
+  .guide-item ul,.guide-item ol{padding-left:1.4em;}
+  .guide-item li{margin-bottom:4px;}
+  .guide-example{background:var(--accent-bg);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;}
   .back-btn{border:none;background:none;color:var(--accent);font-size:14px;padding:6px 0;margin-bottom:6px;}
   .list-row{display:flex;align-items:center;justify-content:space-between;background:var(--card);border-radius:10px;
     padding:10px 12px;margin-bottom:6px;}
@@ -372,6 +385,7 @@
   <!-- ===== 設定画面 ===== -->
   <main id="screen-settings" class="screen">
     <div id="settings-menu" class="menu-list">
+      <button class="menu-item" data-sub="guide">使い方（説明書） <i class="ti ti-chevron-right chev"></i></button>
       <button class="menu-item" data-sub="category">カテゴリ・予算設定 <i class="ti ti-chevron-right chev"></i></button>
       <button class="menu-item" data-sub="fixedcost">固定費設定 <i class="ti ti-chevron-right chev"></i></button>
       <button class="menu-item" data-sub="member">メンバー設定 <i class="ti ti-chevron-right chev"></i></button>
@@ -379,6 +393,84 @@
       <button class="menu-item" data-sub="closing">締め日設定 <i class="ti ti-chevron-right chev"></i></button>
       <button class="menu-item" data-sub="import">データの取り込み（Excel・CSV） <i class="ti ti-chevron-right chev"></i></button>
       <button class="menu-item" data-sub="apiurl">接続設定（データ保存先） <i class="ti ti-chevron-right chev"></i></button>
+    </div>
+
+    <div id="sub-guide" class="settings-sub" style="display:none;">
+      <button class="back-btn" data-back>← 設定に戻る</button>
+      <div class="imp-note">知りたい項目をタップすると、説明が開きます。</div>
+      <details class="guide-item" open>
+        <summary>まずはここから：記録のしかた<i class="ti ti-chevron-down chev"></i></summary>
+        <ol>
+          <li>「入力」で、日付・誰が・支払い方法を選ぶ</li>
+          <li>「支出」か「収入」を選び、金額を入れて「確定」を押す</li>
+          <li>カテゴリをタップすると保存される（メモを付ける時は、タップの前に入力）</li>
+        </ol>
+        <p>間違えた時は、入力画面の下に出る「取り消し」で、一番上の記録を消せます。</p>
+        <p>今月以外の日付で記録した時は、入力画面には出ません。「履歴」でその月を開いて確認します。</p>
+      </details>
+      <details class="guide-item">
+        <summary>記録を直す・消す<i class="ti ti-chevron-down chev"></i></summary>
+        <p>「履歴」で記録をタップすると、内容の変更や削除ができます。前の月は「‹」で表示します。</p>
+      </details>
+      <details class="guide-item">
+        <summary>画面の見かた<i class="ti ti-chevron-down chev"></i></summary>
+        <ul>
+          <li><b>入力</b>：記録と、今月の残高・予算</li>
+          <li><b>履歴</b>：記録の一覧と検索</li>
+          <li><b>一覧</b>：収入・固定費・変動費・差し引きを人ごとに表示</li>
+          <li><b>集計</b>：カテゴリ別などのグラフ</li>
+        </ul>
+        <p>入力画面の一番上の金額は、タップで切り替わります。</p>
+        <ul>
+          <li><b>今月の収支（残高）</b>：収入 − 固定費 − 変動費</li>
+          <li><b>使える残高</b>：収入 − 固定費</li>
+        </ul>
+      </details>
+      <details class="guide-item">
+        <summary>今月の予算<i class="ti ti-chevron-down chev"></i></summary>
+        <p>入力画面の鉛筆マークで設定します。次に変更するまで、翌月以降も同じ金額を引き継ぎます。</p>
+        <p>予算と比べるのは変動費だけです。固定費は含みません。</p>
+      </details>
+      <details class="guide-item">
+        <summary>固定費<i class="ti ti-chevron-down chev"></i></summary>
+        <p>家賃など、毎月かかるお金を登録します。「カテゴリ」と「誰が」の両方が固定費と同じ支出は、固定費として扱い、変動費には入れません。</p>
+        <ul>
+          <li><b>自動更新OFF</b>：いつも登録した金額で計算（家賃など）</li>
+          <li><b>自動更新ON</b>：その月の記録をすべて足した金額で計算（ガソリン代など）。記録がまだない月は、登録した金額を使います</li>
+        </ul>
+        <div class="guide-example">例：登録額10,000円のガソリン代（自動更新ON）<br>記録なし → 10,000円<br>4,000円を記録 → 4,000円<br>さらに5,000円を記録 → 9,000円<br>翌月はまた記録なしから数え直し</div>
+        <p>ガソリン代などには、専用のカテゴリを作ってください。ほかの支出と同じカテゴリにすると、一緒に足されます。</p>
+        <p>カテゴリと人が同じ固定費を2つ以上、自動更新ONにすると、二重に数えられます。</p>
+        <p>並び替えは、≡ を押したまま上下に動かします。</p>
+      </details>
+      <details class="guide-item">
+        <summary>カテゴリ・メンバー・支払い方法<i class="ti ti-chevron-down chev"></i></summary>
+        <p>「設定」の各項目で追加・削除できます。給与や賞与など、収入元を分けたい時は「収入カテゴリ」に追加します。</p>
+        <p>カテゴリの名前を変えると、過去の記録と固定費も新しい名前に変わります。</p>
+        <p>固定費が残っているメンバーは削除できません。先に「固定費設定」で、「誰の」を変えるか削除してください。</p>
+      </details>
+      <details class="guide-item">
+        <summary>締め日<i class="ti ti-chevron-down chev"></i></summary>
+        <p>1か月の区切りの日です。たとえば25日締めなら、26日からは翌月分になります。</p>
+      </details>
+      <details class="guide-item">
+        <summary>Excel・CSVの取り込み<i class="ti ti-chevron-down chev"></i></summary>
+        <ol>
+          <li>「設定」→「データの取り込み」でファイルを選ぶ</li>
+          <li>日付や金額の列を確かめ、「内容を確認する」を押す</li>
+          <li>取り込む行とカテゴリを確かめ、「○件を取り込む」を押す</li>
+        </ol>
+        <p>直前の取り込みは、同じ画面の「この取り込みを取り消す」でまとめて消せます（取り込んだ端末だけ）。</p>
+      </details>
+      <details class="guide-item">
+        <summary>困った時は<i class="ti ti-chevron-down chev"></i></summary>
+        <ul>
+          <li><b>画面が古い・新しい機能が出ない</b>：アプリを完全に閉じて、開き直す</li>
+          <li><b>通信エラーが出る</b>：電波を確かめて、もう一度試す</li>
+          <li><b>データが表示されない</b>：「設定」→「接続設定」のURLを確かめる</li>
+        </ul>
+        <p>記録はご自身のGoogleスプレッドシートに保存されています。</p>
+      </details>
     </div>
 
     <div id="sub-category" class="settings-sub" style="display:none;">
@@ -627,6 +719,11 @@ function apiRequestOnce(url, action, payload){
   });
 }
 
+// 追加する内容ごとに付ける番号。同じ追加が2回届いても、Code.gsが登録済みだと分かるようにする
+function newRequestId(){
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)), b=>b.toString(16).padStart(2,'0')).join('');
+}
+
 // Apps Scriptの応答が遅い・途中で切れるなどで通信が失敗した時のために、
 // 少し（0.8秒）待ってから自動で1回だけ再試行してから諦める。
 function apiCall(action, payload){
@@ -637,6 +734,7 @@ function apiCall(action, payload){
     showToast('接続設定でURLを入力してください');
     return Promise.reject(new Error('APIURL未設定'));
   }
+  if(action.startsWith('add')) payload = Object.assign({requestId: newRequestId()}, payload);
   return apiRequestOnce(url, action, payload)
     .catch(()=> new Promise(r=>setTimeout(r, 800)).then(()=>apiRequestOnce(url, action, payload)))
     .catch(err=>{
@@ -832,23 +930,13 @@ function renderRecentList(){
         // タップした瞬間に色を変えて「押した感」を出してから取り消し処理に進む
         undoBtn.classList.add('undo-btn-pressed');
         setTimeout(()=>{
-        const snapshot = cloneTxCache();
         applyOptimisticDelete(t);
         showToast('取り消しました');
-        renderSummary();
-        renderRecentList();
-        renderCategoryGrid();
-        apiCall('deleteTransaction', {id:t.id}).then(res=>{
-          state.txCache = res.transactions;
-          renderSummary();
-          renderRecentList();
-          renderCategoryGrid();
-        }).catch(()=>{
-          state.txCache = snapshot;
-          renderSummary();
-          renderRecentList();
-          renderCategoryGrid();
-        });
+        renderInputTx();
+        // 保存の通信がまだ終わっていない記録は、終わるのを待ってから削除する
+        trackTx((pendingAdds.get(t.id) || Promise.resolve())
+          .then(()=>apiCall('deleteTransaction', {id:t.id, monthKey:state.inputMonthKey}))
+          .catch(err=>{ applyOptimisticAdd(t, t.id); throw err; }));
         }, 90);
       };
     }
@@ -857,9 +945,38 @@ function renderRecentList(){
 }
 
 // 保存・取り消しの体感速度を上げるため、サーバーの返事を待たずに画面（残高・履歴）を先に更新する。
-// 実際の保存に失敗した場合だけ、このスナップショットに戻す。
-function cloneTxCache(){
-  return JSON.parse(JSON.stringify(state.txCache));
+// 実際の保存に失敗した場合だけ、その1件分を元に戻す。
+function renderInputTx(){
+  renderSummary();
+  renderRecentList();
+  renderCategoryGrid();
+}
+
+const pendingAdds = new Map(); // 保存の通信が終わっていない記録のID → 終わるのを待つPromise
+let txPending = 0, txOverlap = false;
+
+// 記録・取り消しの通信の後始末。続けて操作した時は、先に届いた途中の結果で画面を上書きせず、
+// 全部終わってから最新の内容を読み直す
+function trackTx(promise){
+  if(txPending>0) txOverlap = true;
+  txPending++;
+  return promise.then(res=>res.transactions, ()=>{ txOverlap = true; }).then(latest=>{
+    txPending--;
+    renderInputTx();
+    if(txPending>0) return;
+    const reload = txOverlap;
+    txOverlap = false;
+    if(reload) return refreshInputSummary();
+    // 今月以外の日付の記録では、返ってくるのもその月の集計なので、入力画面には使わない
+    if(latest.monthKey===state.inputMonthKey){ state.txCache = latest; renderInputTx(); }
+  });
+}
+
+// 日付が属する会計月（Code.gsのgetFiscalMonthと同じきまり）
+function fiscalMonthKeyOf(dateStr){
+  const [y,m,d] = dateStr.split('-').map(Number);
+  const closing = Math.min(state.settings.closingDay || 31, new Date(y, m, 0).getDate());
+  return shiftMonthKeyLocal(y + '-' + m, d>closing ? 1 : 0);
 }
 
 function applyOptimisticAdd(payload, tempId){
@@ -947,29 +1064,40 @@ function saveTransaction(category){
   };
 
   // サーバーの返事を待たずに画面を先に更新する（保存に失敗した場合だけ元に戻す）
-  const snapshot = cloneTxCache();
-  const tempId = 'temp_' + Date.now();
-  applyOptimisticAdd(payload, tempId);
-  showToast('保存しました');
+  // 今月以外の日付の記録は、今月の残高と下の一覧には出さない
+  payload.requestId = newRequestId();
+  const id = 't_' + payload.requestId; // Code.gsが付けるIDと同じ
+  const monthKey = fiscalMonthKeyOf(payload.date);
+  const shownMonth = monthKey===state.inputMonthKey;
+  // アプリを開いたまま月が変わっていた時は、入力画面を新しい月に切り替える（集計は返事が届いてから出す）
+  const isCurrent = shownMonth || monthKey===fiscalMonthKeyOf(todayStr());
+  if(shownMonth) applyOptimisticAdd(payload, id);
+  else if(isCurrent) state.inputMonthKey = monthKey;
+  showToast(isCurrent ? '保存しました' : `${monthKey}分に保存しました（「履歴」で確認できます）`);
   state.amount = '0';
   document.getElementById('amount-num').textContent = '0';
-  renderSummary();
-  renderRecentList();
-  renderCategoryGrid();
+  renderInputTx();
   document.getElementById('overlay-category-select').classList.remove('show');
 
-  apiCall('addTransaction', payload).then(res=>{
-    state.txCache = res.transactions;
-    renderSummary();
-    renderRecentList();
-    renderCategoryGrid();
-  }).catch(()=>{
-    state.txCache = snapshot;
-    state.amount = String(amount);
-    document.getElementById('amount-num').textContent = state.amount;
-    renderSummary();
-    renderRecentList();
-    renderCategoryGrid();
+  const request = apiCall('addTransaction', payload);
+  const settled = request.then(()=>{}, ()=>{}).then(()=>{ pendingAdds.delete(id); });
+  pendingAdds.set(id, settled);
+  trackTx(request.catch(err=>{
+    const shown = state.txCache.list.find(t=>t.id===id);
+    if(shown) applyOptimisticDelete(shown);
+    // 次の金額を入力し始めていなければ、もう一度保存できるように金額を戻す
+    if((shown || !shownMonth) && state.amount==='0'){
+      state.amount = String(amount);
+      document.getElementById('amount-num').textContent = amount.toLocaleString('ja-JP');
+    }
+    throw err;
+  })).then(()=>{
+    // 返事だけが届かず、実際には保存できていた場合は、二重に入力しないよう金額を消す
+    if(state.amount===String(amount) && state.txCache.list.some(t=>t.id===id)){
+      state.amount = '0';
+      document.getElementById('amount-num').textContent = '0';
+      showToast('保存できていました');
+    }
   });
 }
 
@@ -1493,6 +1621,12 @@ function drawFixedCostTable(data){
   html += '<tbody><tr class="subtotal">' + members.map(m=>`<td>小計 ${yen(data.subtotalsByMember[m]||0)}</td>`).join('') + '</tr></tbody>';
   html += '</table>';
   html += `<div style="text-align:right;margin-top:8px;font-weight:700;">合計 ${yen(data.total)}</div>`;
+  // 以前に削除したメンバーの固定費は表の列がないので、下にまとめて出して直せるようにする
+  const orphans = data.list.filter(x=>!members.includes(x.member));
+  if(orphans.length){
+    html += '<div class="imp-note" style="margin-top:12px;">削除済みのメンバーの固定費です。合計に含まれています。タップして「誰の」を選び直すか、削除してください。</div>'
+      + orphans.map(x=>`<div class="list-row" data-fcid="${escapeHtml(x.id)}"><span>${escapeHtml(x.name)}（${escapeHtml(x.member || '未設定')}）</span><span>${yen(x.amount)}</span></div>`).join('');
+  }
   const wrap = document.getElementById('fc-table-wrap');
   wrap.classList.remove('fc-saving', 'fc-dragging');
   wrap.innerHTML = html;
@@ -1736,9 +1870,16 @@ function renderMemberList(){
     row.querySelector('[data-up]').onclick = ()=>reorderList('reorderMembers', members, idx, -1);
     row.querySelector('[data-down]').onclick = ()=>reorderList('reorderMembers', members, idx, 1);
     row.querySelector('[data-del]').onclick = ()=>{
-      if(confirm(m.name+'を削除しますか？（過去の記録は残ります）')){
-        apiCall('deleteMember', {id:m.id}).then(res=>{ state.masters=res; renderMemberList(); renderMemberChips(); });
-      }
+      // 固定費が残っていると、表に出ないまま計算され続けるため、先に片付けてもらう
+      apiCall('getFixedCosts', {}).then(data=>{
+        const left = data.list.filter(f=>f.member===m.name);
+        if(left.length && members.filter(x=>x.name===m.name).length===1){
+          alert(`${m.name}の固定費が${left.length}件あるため、削除できません。\n\n${left.map(f=>'・'+f.name).join('\n')}\n\n先に「固定費設定」で、「誰の」を変えるか削除してください。`);
+          return;
+        }
+        if(!confirm(m.name+'を削除しますか？（過去の記録は残ります）')) return;
+        return apiCall('deleteMember', {id:m.id}).then(res=>{ state.masters=res; renderMemberList(); renderMemberChips(); });
+      }).catch(()=>{});
     };
     wrap.appendChild(row);
   });
@@ -2210,6 +2351,21 @@ function impApplyShops(rows){
   });
 }
 
+// カテゴリの名前を変えた時、この端末が覚えている取り込みの選び方も新しい名前にする
+function impRenameCategory(type, from, to){
+  const shops = impLoadShops(), formats = impLoadFormats();
+  const fix = (map, key)=>{ if(map && map[key]===from) map[key] = to; };
+  Object.keys(shops.cat).filter(k=>k.startsWith(type+'|')).forEach(k=>fix(shops.cat, k));
+  Object.values(formats).forEach(f=>{
+    fix(f.defaults, type);
+    Object.keys(f.valueMap||{}).filter(k=>k.startsWith(type+'|')).forEach(k=>fix(f.valueMap, k));
+  });
+  try {
+    localStorage.setItem('kakeibo_import_shops', JSON.stringify(shops));
+    localStorage.setItem('kakeibo_import_formats', JSON.stringify(formats));
+  } catch(e){}
+}
+
 // 取り込んだ行のうち、自分で選び直した行だけを覚える
 function impSaveShops(rows){
   const shops = impLoadShops(), cats = {};
@@ -2402,12 +2558,11 @@ function openFixedCostSettings(fromInput){
 function refreshInputSummary(){
   state.summaryStale = false;
   const before = JSON.stringify(state.txCache);
-  apiCall('getTransactions', {monthKey: state.inputMonthKey}).then(data=>{
+  return apiCall('getTransactions', {monthKey: state.inputMonthKey}).then(data=>{
     // 通信中に支出の記録・取り消しがあった場合は、古い内容で上書きしない
     if(JSON.stringify(state.txCache) !== before) return;
     state.txCache = data;
-    renderSummary();
-    renderRecentList();
+    renderInputTx();
   }).catch(()=>{ state.summaryStale = true; });
 }
 
@@ -2595,20 +2750,20 @@ function bindEvents(){
       loadHistory();
       if(res.transactions.monthKey===state.inputMonthKey){
         state.txCache = res.transactions;
-        renderSummary(); renderRecentList(); renderCategoryGrid();
-      }
+        renderInputTx();
+      } else state.summaryStale = true; // 別の月へ移した時も、入力画面に戻ったら読み直す
     });
   };
   document.getElementById('edit-delete-btn').onclick = ()=>{
     if(!confirm('この記録を削除しますか？')) return;
-    apiCall('deleteTransaction', {id: state.editingTxId}).then(res=>{
+    apiCall('deleteTransaction', {id: state.editingTxId, monthKey: state.historyMonthKey}).then(res=>{
       document.getElementById('overlay-tx-edit').classList.remove('show');
       showToast('削除しました');
       loadHistory();
       if(res.transactions.monthKey===state.inputMonthKey){
         state.txCache = res.transactions;
-        renderSummary(); renderRecentList(); renderCategoryGrid();
-      }
+        renderInputTx();
+      } else state.summaryStale = true; // 別の月へ移した時も、入力画面に戻ったら読み直す
     });
   };
   document.getElementById('edit-type').onchange = ()=>{
@@ -2626,7 +2781,26 @@ function bindEvents(){
     if(!payload.name){ showToast('名称を入力してください'); return; }
     const action = state.editingCategoryId ? 'updateCategory' : 'addCategory';
     const btn = document.getElementById('cat-save-btn');
-    runSaving(btn, apiCall(action, payload)).then(res=>{
+    const old = state.masters.categories.find(c=>c.id===payload.id);
+    if(state.masters.categories.some(c=>c.id!==payload.id && c.type===payload.type && String(c.name)===payload.name)
+      && !(old && String(old.name)===payload.name && old.type===payload.type)){
+      alert(`「${payload.name}」はすでにあります。別の名前にしてください。`);
+      return;
+    }
+    const renamed = !!old && String(old.name)!==payload.name;
+    // 名前を変える時は、一緒に変わる過去の記録と固定費の件数を見せて確認する
+    const save = !renamed ? apiCall(action, payload) : apiCall('getCategoryUsage', {id: payload.id}).then(u=>{
+      const used = u.transactions + u.fixedCosts > 0;
+      if(used && old.type!==payload.type){
+        alert('記録や固定費で使っているカテゴリは、名前と種別を同時に変更できません。');
+        return null;
+      }
+      if(used && !confirm(`「${old.name}」を「${payload.name}」に変更します。\n過去の記録${u.transactions}件と固定費${u.fixedCosts}件も、新しい名前に変わります。よろしいですか？`)) return null;
+      return apiCall(action, payload);
+    });
+    runSaving(btn, save).then(res=>{
+      if(!res) return;
+      if(renamed){ impRenameCategory(old.type, old.name, payload.name); state.summaryStale = true; }
       state.masters = res;
       document.getElementById('overlay-category-edit').classList.remove('show');
       renderCategorySettings(); renderCategoryGrid();
@@ -2654,6 +2828,7 @@ function bindEvents(){
       autoUpdate: document.getElementById('fc-edit-auto').checked
     };
     if(!payload.name){ showToast('名称を入力してください'); return; }
+    if(!payload.member || !payload.paymentMethod || !payload.category){ showToast('「誰の」「支払い方法」「カテゴリ」を選んでください'); return; }
     const action = state.editingFixedCostId ? 'updateFixedCost' : 'addFixedCost';
     const btn = document.getElementById('fc-save-btn');
     runSaving(btn, apiCall(action, payload).then(keepFixedCostLayout)).then(()=>{
