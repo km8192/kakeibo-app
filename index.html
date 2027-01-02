@@ -41,11 +41,16 @@
 
   /* ===== 入力画面 ===== */
   .summary-card{background:var(--card);border-radius:16px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.06);}
-  .summary-top{display:flex;justify-content:space-between;align-items:center;}
+  .summary-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;}
   .summary-label{font-size:13px;color:var(--sub);}
   .summary-amount{font-size:28px;font-weight:700;margin-top:2px;}
   .date-input{border:none;background:var(--accent-bg);color:var(--accent);font-size:16px;font-weight:700;
-    text-align:right;padding:6px 10px;border-radius:8px;}
+    text-align:right;padding:6px 10px;border-radius:8px;min-height:40px;}
+  .date-group{display:flex;align-items:center;gap:6px;margin-left:auto;}
+  .today-btn{flex:0 0 auto;min-height:40px;padding:0 10px;border:1.5px solid var(--accent);border-radius:8px;background:var(--card);
+    color:var(--accent);font-size:14px;font-weight:600;white-space:nowrap;cursor:pointer;}
+  .today-btn:active{background:var(--accent-bg);}
+  .final-date{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:14px;font-weight:600;}
   .budget-block{margin-top:14px;cursor:pointer;}
   .budget-row{display:flex;justify-content:space-between;font-size:12px;color:var(--sub);margin-bottom:4px;}
   .budget-row button.edit-btn{border:none;background:none;color:var(--accent);font-size:12px;padding:0 4px;}
@@ -286,7 +291,10 @@
           <div class="summary-label" id="summary-label">残高</div>
           <div class="summary-amount" id="summary-amount">¥0</div>
         </div>
-        <input type="date" id="tx-date" class="date-input">
+        <div class="date-group" id="date-group">
+          <input type="date" id="tx-date" class="date-input" aria-label="日付">
+          <button class="today-btn" data-today type="button">本日</button>
+        </div>
       </div>
       <div class="budget-block" id="budget-block">
         <div class="budget-row">
@@ -409,8 +417,9 @@
         <ol>
           <li>「入力」で、日付・誰が・支払い方法を選ぶ</li>
           <li>「支出」か「収入」を選び、金額を入れて「確定」を押す</li>
-          <li>カテゴリをタップすると保存される（メモを付ける時は、タップの前に入力）</li>
+          <li>カテゴリをタップすると保存される（メモを付ける時や日付を直す時は、タップの前に）</li>
         </ol>
+        <p>「本日」を押すと、日付が今日に戻ります。</p>
         <p>間違えた時は、入力画面の下に出る「取り消し」で、一番上の記録を消せます。</p>
         <p>今月以外の日付で記録した時は、入力画面には出ません。「履歴」でその月を開いて確認します。</p>
       </details>
@@ -577,6 +586,13 @@
 <div class="overlay" id="overlay-category-select">
   <div class="sheet">
     <div class="sheet-head"><h3>カテゴリを選択（タップで保存）</h3><button data-close>✕</button></div>
+    <div class="final-date">
+      <label for="tx-date-final">日付</label>
+      <div class="date-group">
+        <input type="date" id="tx-date-final" class="date-input">
+        <button class="today-btn" data-today type="button">本日</button>
+      </div>
+    </div>
     <input type="text" id="tx-memo" class="memo-input" placeholder="メモ（任意）：お店の名前など" maxlength="100">
     <div class="category-grid" id="category-grid"></div>
   </div>
@@ -794,7 +810,7 @@ function boot(){
     return;
   }
   state.today = todayStr();
-  document.getElementById('tx-date').value = state.today;
+  setTxDate(state.today);
   apiCall('getInitialData', {}).then(data=>{
     state.masters = data.masters;
     state.fixedCosts = data.fixedCosts;
@@ -814,12 +830,20 @@ function boot(){
   bindEvents();
 }
 
+// 記録する日付を、入力画面と確定後の画面の両方に反映する
+function setTxDate(value){
+  ['tx-date','tx-date-final'].forEach(id=>{
+    const el = document.getElementById(id);
+    if(el.value!==value) el.value = value;
+  });
+}
+
 // アプリを開いたまま日付が変わっていたら、入力欄の日付と「今月」を今日に合わせる。自分で選んだ日付は変えない
 function rollToday(){
   const now = todayStr();
   if(!state.today || now===state.today) return;
   const el = document.getElementById('tx-date');
-  if(el.value===state.today) el.value = now;
+  if(el.value===state.today) setTxDate(now);
   state.today = now;
   const old = state.inputMonthKey;
   if(!old || fiscalMonthKeyOf(now)===old) return;
@@ -2638,11 +2662,15 @@ function bindEvents(){
   window.addEventListener('focus', rollToday);
 
   document.querySelectorAll('.bottom-nav button').forEach(b=>{
-    b.onclick = ()=>switchScreen(b.dataset.screen);
+    b.onclick = ()=>{
+      // 設定の各機能を開いている時に「設定」をもう一度押したら、設定の一覧に戻る
+      if(b.dataset.screen==='settings' && b.classList.contains('active')){ backToSettingsMenu(); window.scrollTo(0, 0); }
+      switchScreen(b.dataset.screen);
+    };
   });
 
   document.getElementById('summary-toggle').onclick = (e)=>{
-    if(e.target.id==='tx-date') return;
+    if(e.target.closest('#date-group')) return;
     state.summaryMode = state.summaryMode==='balance' ? 'available' : 'balance';
     renderSummary();
   };
@@ -2678,6 +2706,12 @@ function bindEvents(){
   };
 
   document.getElementById('confirm-btn').onclick = openCategoryOverlay;
+  ['tx-date','tx-date-final'].forEach(id=>{
+    const el = document.getElementById(id);
+    el.onchange = ()=>setTxDate(el.value);
+    el.onblur = ()=>{ if(!el.value) setTxDate(todayStr()); }; // 空欄のままにした時は今日にする
+  });
+  document.querySelectorAll('[data-today]').forEach(b=>b.onclick = ()=>setTxDate(todayStr()));
 
   document.getElementById('hist-prev').onclick = ()=>{
     state.historyMonthKey = shiftMonthKeyLocal(state.historyMonthKey,-1);
