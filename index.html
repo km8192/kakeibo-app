@@ -205,6 +205,20 @@
   .fc-dragging .fc-cell,.fc-dragging .fc-group{transition:transform .15s;}
   .fc-dragging .fc-cell.fc-drag-active{transition:none;position:relative;z-index:2;background:#fff;border-radius:8px;box-shadow:0 3px 10px rgba(0,0,0,.25);}
   .fc-dragging .fc-group.fc-drag-active{transition:none;position:relative;z-index:3;background:#fff;box-shadow:0 3px 10px rgba(0,0,0,.25);}
+  .ov-table table{table-layout:fixed;}
+  .ov-table .ov-band td{padding:8px 10px;font-size:13px;font-weight:700;}
+  .ov-table .ov-band td div{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+  .ov-table .ov-band.income td{background:#d9f2de;color:#1d6b30;}
+  .ov-table .ov-band.fixed td{background:var(--accent);color:#fff;}
+  .ov-table .ov-band.variable td{background:#ffe3c2;color:#8a4600;}
+  .ov-table .ov-band.balance td{background:var(--text);color:#fff;}
+  .ov-table .ov-total td{font-size:16px;font-weight:700;background:var(--card);}
+  .ov-table .fc-name{overflow:hidden;text-overflow:ellipsis;}
+  .ov-table .ov-amount{text-align:right;color:var(--text);}
+  .ov-table .ov-amount.ov-zero{color:var(--sub);opacity:.6;}
+  .ov-table tr td.ov-minus{color:var(--warn);}
+  .ov-table .ov-empty{color:var(--sub);}
+  .ov-note{font-size:11px;color:var(--sub);margin-top:8px;text-align:right;}
   .fc-saving .fc-handle{opacity:.3;pointer-events:none;}
   .imp-note{font-size:12px;color:var(--sub);line-height:1.6;margin:0 0 10px;}
   .imp-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;}
@@ -316,6 +330,17 @@
       </div>
     </div>
     <div id="history-list"></div>
+  </main>
+
+  <!-- ===== 一覧画面 ===== -->
+  <main id="screen-overview" class="screen">
+    <div class="top-month-nav">
+      <button id="ov-prev">‹</button>
+      <span class="month-label" id="ov-month-label">-</span>
+      <button id="ov-next">›</button>
+    </div>
+    <div class="fc-table ov-table" id="ov-table-wrap"></div>
+    <div class="ov-note">収入 −（① 固定費 ＋ ② 変動費）＝ ③ 差し引き</div>
   </main>
 
   <!-- ===== 集計画面 ===== -->
@@ -443,6 +468,7 @@
   <nav class="bottom-nav">
     <button data-screen="input" class="active"><i class="ti ti-edit"></i>入力</button>
     <button data-screen="history"><i class="ti ti-list"></i>履歴</button>
+    <button data-screen="overview"><i class="ti ti-table"></i>一覧</button>
     <button data-screen="report"><i class="ti ti-chart-pie"></i>集計</button>
     <button data-screen="settings"><i class="ti ti-settings"></i>設定</button>
   </nav>
@@ -633,6 +659,7 @@ const state = {
   historyMonthKey: null,
   historyData: null,
   reportMonthKey: null,
+  overviewMonthKey: null,
   reportData: null,
   reportTab: 'category',
   editingTxId: null,
@@ -666,6 +693,7 @@ function boot(){
     state.txCache = data.transactions;
     state.historyMonthKey = data.monthKey;
     state.reportMonthKey = data.monthKey;
+    state.overviewMonthKey = data.monthKey;
     renderMemberChips();
     renderPaymentChips();
     renderCategoryGrid();
@@ -1046,6 +1074,99 @@ function fillSelect(id, values, selected){
   el.innerHTML = '';
   values.forEach(v=>el.add(new Option(v,v)));
   el.value = selected;
+}
+
+/* ================= 一覧画面 ================= */
+let overviewSeq = 0;
+
+function loadOverview(){
+  const seq = ++overviewSeq;
+  return Promise.all([
+    apiCall('getTransactions', {monthKey: state.overviewMonthKey}),
+    apiCall('getFixedCosts', {})
+  ]).then(([tx, fixed])=>{
+    if(seq !== overviewSeq) return;
+    state.overviewMonthKey = tx.monthKey;
+    renderOverview(tx, fixed);
+  });
+}
+
+// 1か月分の取引と固定費を、人ごとの「収入・固定費・変動費・差し引き」にまとめる。
+// 計算のきまりはCode.gsの集計と同じ：
+// ・固定費の「カテゴリ×誰が」に一致する支出は、変動費に入れない（固定費側の金額を使うので二重計上にならない）
+// ・自動更新ONの固定費は、その月の記録の合計を使う。記録がまだ無い月と、自動更新OFFの固定費は登録済みの金額を使う
+// getFixedCostsのamountは今月分の金額なので、ほかの月でも正しくなるよう、ここで表示する月の金額を計算し直す
+function buildOverview(transactions, fixedList, memberNames, categoryNames){
+  // 削除済みのメンバーの記録があれば「その他」の列にまとめ、合計がほかの画面とずれないようにする
+  const OTHER = '\u0000other';
+  const columnOf = name=> memberNames.includes(name) ? name : OTHER;
+  const hasOther = transactions.concat(fixedList).some(x=>columnOf(x.member)===OTHER);
+  const columns = memberNames.map(n=>({key:n, label:n})).concat(hasOther ? [{key:OTHER, label:'その他'}] : []);
+  const zero = ()=>{ const o = {}; columns.forEach(c=>{ o[c.key] = 0; }); return o; };
+  const income = zero(), fixedTotal = zero(), variableTotal = zero(), balance = zero();
+  const pairOf = (category, member)=>JSON.stringify([category, member]);
+  const fixedPairs = new Set(fixedList.map(f=>pairOf(f.category, f.member)));
+
+  const recorded = new Map(); // カテゴリ×誰が → この月の支出の合計
+  const variable = new Map(); // カテゴリ → 人ごとの変動費
+  transactions.forEach(t=>{
+    const col = columnOf(t.member);
+    if(t.type==='収入'){ income[col] += t.amount; return; }
+    if(t.type!=='支出') return;
+    const pair = pairOf(t.category, t.member);
+    recorded.set(pair, (recorded.get(pair)||0) + t.amount);
+    if(fixedPairs.has(pair)) return;
+    if(!variable.has(t.category)) variable.set(t.category, zero());
+    variable.get(t.category)[col] += t.amount;
+    variableTotal[col] += t.amount;
+  });
+
+  const fixed = fixedList.map(f=>{
+    const registered = f.registeredAmount !== undefined ? f.registeredAmount : f.amount;
+    const pair = pairOf(f.category, f.member);
+    const amount = f.autoUpdate && recorded.has(pair) ? recorded.get(pair) : registered;
+    fixedTotal[columnOf(f.member)] += amount;
+    return Object.assign({}, f, {member: columnOf(f.member), amount});
+  });
+  columns.forEach(c=>{ balance[c.key] = income[c.key] - fixedTotal[c.key] - variableTotal[c.key]; });
+
+  // 変動費はカテゴリ設定の並び順。削除済みのカテゴリは最後に置く
+  const orderOf = name=>{ const i = categoryNames.indexOf(name); return i>=0 ? i : categoryNames.length; };
+  const variableRows = Array.from(variable, ([category, amounts])=>({category, amounts}))
+    .sort((a,b)=>orderOf(a.category)-orderOf(b.category));
+  return {columns, income, fixed, fixedTotal, variableRows, variableTotal, balance};
+}
+
+function renderOverview(tx, fixedData){
+  const ov = buildOverview(tx.list, fixedData.list, state.masters.members.map(m=>m.name),
+    state.masters.categories.filter(c=>c.type==='支出').map(c=>c.name));
+  const keys = ov.columns.map(c=>c.key);
+  const sum = o=>keys.reduce((s,k)=>s+o[k], 0);
+  const band = (cls, label, total)=>`<tr class="ov-band ${cls}"><td colspan="${keys.length}"><div><span>${label}</span><span>${yen(total)}</span></div></td></tr>`;
+  const totals = (cls, label, o)=>`<tr class="${cls}">` + keys.map(k=>`<td class="${o[k]<0?'ov-minus':''}">${label}${yen(o[k])}</td>`).join('') + '</tr>';
+  const cell = (name, amount)=>`<td class="item-name"><div class="fc-name">${escapeHtml(name)}</div><div class="ov-amount${amount===0?' ov-zero':''}">${yen(amount)}</div></td>`;
+  const empty = text=>`<tr><td colspan="${keys.length}" class="ov-empty">${text}</td></tr>`;
+
+  let html = `<table style="min-width:${keys.length*130}px"><tr>` + ov.columns.map(c=>`<th>${escapeHtml(c.label)}</th>`).join('') + '</tr>';
+  html += band('income', '収入合計', sum(ov.income)) + totals('ov-total', '', ov.income);
+
+  html += band('fixed', '① 固定費', sum(ov.fixedTotal));
+  // 固定費の並びは、固定費設定の画面（帯の順番と行の位置）に合わせる
+  buildFixedCostGroups(ov.fixed, keys, ov.fixed.every(f=>f.row)).forEach(g=>{
+    for(let i=1;i<=g.height;i++){
+      if(!keys.some(k=>g.cells[k][i])) continue;
+      html += '<tr>' + keys.map(k=>g.cells[k][i] ? cell(g.cells[k][i].name, g.cells[k][i].amount) : '<td></td>').join('') + '</tr>';
+    }
+  });
+  html += ov.fixed.length ? totals('subtotal', '小計 ', ov.fixedTotal) : empty('固定費は登録されていません');
+
+  html += band('variable', '② 変動費（カテゴリ別）', sum(ov.variableTotal));
+  ov.variableRows.forEach(r=>{ html += '<tr>' + keys.map(k=>cell(r.category, r.amounts[k])).join('') + '</tr>'; });
+  html += ov.variableRows.length ? totals('subtotal', '小計 ', ov.variableTotal) : empty('この月の変動費はありません');
+
+  html += band('balance', '③ 差し引き合計', sum(ov.balance)) + totals('ov-total', '', ov.balance) + '</table>';
+  document.getElementById('ov-month-label').textContent = tx.monthKey + '分';
+  document.getElementById('ov-table-wrap').innerHTML = html;
 }
 
 /* ================= 集計画面 ================= */
@@ -2284,6 +2405,7 @@ function switchScreen(name){
   document.getElementById('screen-'+name).classList.add('active');
   document.querySelectorAll('.bottom-nav button').forEach(b=>b.classList.toggle('active', b.dataset.screen===name));
   if(name==='history'){ fillFilterSelects(); loadHistory(); }
+  if(name==='overview'){ loadOverview(); }
   if(name==='report'){ loadReport(); }
   if(name==='input' && state.summaryStale){ refreshInputSummary(); }
 }
@@ -2344,6 +2466,13 @@ function bindEvents(){
     document.getElementById(id).onchange = loadHistory;
   });
   document.getElementById('filter-keyword').oninput = debounce(loadHistory, 300);
+
+  [['ov-prev', -1], ['ov-next', 1]].forEach(([id, delta])=>{
+    document.getElementById(id).onclick = ()=>{
+      state.overviewMonthKey = shiftMonthKeyLocal(state.overviewMonthKey, delta);
+      runNav([document.getElementById('ov-prev'), document.getElementById('ov-next')], loadOverview());
+    };
+  });
 
   document.getElementById('report-prev').onclick = ()=>{
     state.reportMonthKey = shiftMonthKeyLocal(state.reportMonthKey,-1);
