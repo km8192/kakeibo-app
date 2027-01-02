@@ -5,22 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>家計簿</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#1f6f76">
+<meta name="theme-color" content="#6b2fa3">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="家計簿">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css" integrity="sha384-PwEnNZvp50/uDLtKrd1s2D4Xe/y+fCVtEigigjik/PgHlDXUF1uJ32m7guk/XWYV" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.js" integrity="sha384-G436+Z2nlA8+PNoeRvWdxKbvOf8E/y+lYxqht2iBwNHTQDV5CJr3+AGVj8fGZi5t" crossorigin="anonymous"></script>
 <style>
   :root{
     --expense: #e03131;
     --expense-bg: #fff0f0;
     --income: #2f9e44;
     --income-bg: #eefbf0;
-    --accent: #1f6f76;
-    --accent-bg: #e7f4f4;
+    --accent: #6b2fa3;
+    --accent-bg: #f3ecfa;
     --bg: #f5f6f7;
     --card: #ffffff;
     --text: #222831;
@@ -94,9 +94,11 @@
   .cat-btn i{font-size:22px;color:var(--accent);transition:color .1s;}
   .cat-btn .cat-name{font-size:12px;color:var(--text);transition:color .1s;}
   .cat-btn .cat-avg{font-size:10px;color:var(--sub);min-height:12px;}
+  .cat-btn .cat-budget{font-size:10px;color:var(--sub);}
+  .cat-btn .cat-budget.over{color:var(--warn);font-weight:700;}
   .cat-btn:active{background:var(--border);}
   .cat-btn.cat-btn-pressed{background:var(--accent);transform:scale(.94);}
-  .cat-btn.cat-btn-pressed i,.cat-btn.cat-btn-pressed .cat-name{color:#fff;}
+  .cat-btn.cat-btn-pressed i,.cat-btn.cat-btn-pressed .cat-name,.cat-btn.cat-btn-pressed .cat-budget{color:#fff;}
 
   .recent-list{margin-top:16px;}
   .recent-item{display:flex;align-items:center;justify-content:space-between;background:var(--card);
@@ -231,6 +233,9 @@
   .ov-table .ov-amount.ov-zero{color:var(--sub);opacity:.6;}
   .ov-table tr td.ov-minus{color:var(--warn);}
   .ov-table .ov-empty{color:var(--sub);}
+  .ov-budget-row{margin-top:12px;font-size:13px;}
+  .ov-budget-row div:first-child{display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;}
+  .ov-budget-row .over-text{color:var(--warn);font-weight:700;}
   .ov-note{font-size:11px;color:var(--sub);margin-top:8px;text-align:right;}
   .fc-saving .fc-handle{opacity:.3;pointer-events:none;}
   .imp-note{font-size:12px;color:var(--sub);line-height:1.6;margin:0 0 10px;}
@@ -354,6 +359,7 @@
     </div>
     <div class="fc-table ov-table" id="ov-table-wrap"></div>
     <div class="ov-note">収入 −（① 固定費 ＋ ② 変動費）＝ ③ 差し引き</div>
+    <div class="card" id="ov-budget" style="display:none;margin-top:14px;"></div>
   </main>
 
   <!-- ===== 集計画面 ===== -->
@@ -430,6 +436,7 @@
         <summary>今月の予算<i class="ti ti-chevron-down chev"></i></summary>
         <p>入力画面の鉛筆マークで設定します。次に変更するまで、翌月以降も同じ金額を引き継ぎます。</p>
         <p>予算と比べるのは変動費だけです。固定費は含みません。</p>
+        <p>食費などカテゴリごとの上限は、「設定」→「カテゴリ・予算設定」で決めます。使った割合が、入力時のカテゴリの選択画面と「一覧」の下に出ます。こちらは固定費も含みます。</p>
       </details>
       <details class="guide-item">
         <summary>固定費<i class="ti ti-chevron-down chev"></i></summary>
@@ -676,11 +683,12 @@ function pct(n){ return Math.round((n||0)*100) + '%'; }
 function getApiUrl(){ return localStorage.getItem('kakeibo_api_url') || ''; }
 function setApiUrl(v){ localStorage.setItem('kakeibo_api_url', v); }
 
-function showToast(msg){
+function showToast(msg, ms=1800){
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(()=>t.classList.remove('show'), 1800);
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(()=>t.classList.remove('show'), ms);
 }
 
 // 保存ボタンの二重クリック対策：クリック直後にボタンを押せなくし、文字も「保存中…」に変える。
@@ -749,6 +757,8 @@ const state = {
   fixedCosts: {list:[], subtotalsByMember:{}, total:0},
   settings: {closingDay:null},
   inputMonthKey: null,
+  today: '', // 入力欄の日付を最後に「今日」へ合わせた日
+  allFixedCosts: [], // 絞り込みをしていない固定費の一覧（カテゴリ別の予算の計算用）
   txCache: {list:[], summary:null},
   summaryMode: 'balance', // balance | available
   selType: '支出',
@@ -783,10 +793,12 @@ function boot(){
     bindEvents();
     return;
   }
-  document.getElementById('tx-date').value = todayStr();
+  state.today = todayStr();
+  document.getElementById('tx-date').value = state.today;
   apiCall('getInitialData', {}).then(data=>{
     state.masters = data.masters;
     state.fixedCosts = data.fixedCosts;
+    state.allFixedCosts = data.fixedCosts.list;
     state.settings = data.settings;
     state.inputMonthKey = data.monthKey;
     state.txCache = data.transactions;
@@ -802,10 +814,26 @@ function boot(){
   bindEvents();
 }
 
+// アプリを開いたまま日付が変わっていたら、入力欄の日付と「今月」を今日に合わせる。自分で選んだ日付は変えない
+function rollToday(){
+  const now = todayStr();
+  if(!state.today || now===state.today) return;
+  const el = document.getElementById('tx-date');
+  if(el.value===state.today) el.value = now;
+  state.today = now;
+  const old = state.inputMonthKey;
+  if(!old || fiscalMonthKeyOf(now)===old) return;
+  state.inputMonthKey = fiscalMonthKeyOf(now);
+  ['historyMonthKey','reportMonthKey','overviewMonthKey'].forEach(k=>{ if(state[k]===old) state[k] = state.inputMonthKey; });
+  refreshInputSummary();
+}
+
 /* ================= 入力画面：レンダリング ================= */
 function renderMemberChips(){
   const wrap = document.getElementById('member-chips');
   wrap.innerHTML = '';
+  // 選んでいた人が削除されていたら、先頭の人を選び直す
+  if(!state.masters.members.some(m=>m.name===state.selMember)) state.selMember = (state.masters.members[0]||{}).name || '';
   state.masters.members.forEach(m=>{
     const b = document.createElement('button');
     b.className = 'chip' + (state.selMember===m.name ? ' selected':'');
@@ -813,7 +841,6 @@ function renderMemberChips(){
     b.onclick = ()=>{ state.selMember = m.name; localStorage.setItem('kakeibo_last_member', m.name); renderMemberChips(); };
     wrap.appendChild(b);
   });
-  if(!state.selMember && state.masters.members[0]) state.selMember = state.masters.members[0].name;
   const add = document.createElement('button');
   add.className = 'chip add-chip';
   add.textContent = '＋追加';
@@ -827,6 +854,7 @@ function renderMemberChips(){
 function renderPaymentChips(){
   const wrap = document.getElementById('payment-chips');
   wrap.innerHTML = '';
+  if(!state.masters.paymentMethods.some(p=>p.name===state.selPayment)) state.selPayment = (state.masters.paymentMethods[0]||{}).name || '';
   state.masters.paymentMethods.forEach(p=>{
     const b = document.createElement('button');
     b.className = 'chip' + (state.selPayment===p.name ? ' selected':'');
@@ -834,7 +862,6 @@ function renderPaymentChips(){
     b.onclick = ()=>{ state.selPayment = p.name; localStorage.setItem('kakeibo_last_payment', p.name); renderPaymentChips(); };
     wrap.appendChild(b);
   });
-  if(!state.selPayment && state.masters.paymentMethods[0]) state.selPayment = state.masters.paymentMethods[0].name;
   const add = document.createElement('button');
   add.className = 'chip add-chip';
   add.textContent = '＋追加';
@@ -851,6 +878,18 @@ function categoryUsageRank(){
   return count;
 }
 
+// 予算上限を設定した支出カテゴリごとの、1か月の使用額。固定費も含め、ほかの画面と同じきまりで計算する
+function categoryBudgetUsage(transactions, fixedList){
+  const names = state.masters.categories.filter(c=>c.type==='支出').map(c=>c.name);
+  const ov = buildOverview(transactions, fixedList, state.masters.members.map(m=>m.name), names, []);
+  const used = new Map();
+  const add = (name, amount)=>used.set(name, (used.get(name)||0) + amount);
+  ov.fixed.forEach(f=>add(f.category, f.amount));
+  ov.variableRows.forEach(r=>Object.values(r.amounts).forEach(v=>add(r.category, v)));
+  return state.masters.categories.filter(c=>c.type==='支出' && c.budgetLimit>0)
+    .map(c=>({name:c.name, limit:c.budgetLimit, used:used.get(c.name)||0}));
+}
+
 function renderCategoryGrid(){
   const wrap = document.getElementById('category-grid');
   wrap.innerHTML = '';
@@ -863,10 +902,12 @@ function renderCategoryGrid(){
       if(ub!==ua) return ub-ua;
       return a.order-b.order;
     });
+  const budgets = new Map(state.selType==='支出' ? categoryBudgetUsage(state.txCache.list||[], state.allFixedCosts).map(x=>[x.name, x]) : []);
   cats.forEach(c=>{
+    const budget = budgets.get(c.name);
     const b = document.createElement('button');
     b.className = 'cat-btn';
-    b.innerHTML = `<i class="ti ${c.icon}"></i><span class="cat-name">${c.name}</span><span class="cat-avg" data-cat="${c.name}"></span>`;
+    b.innerHTML = `<i class="ti ${escapeHtml(c.icon)}"></i><span class="cat-name">${escapeHtml(c.name)}</span>${budget ? `<span class="cat-budget${budget.used>budget.limit?' over':''}">予算 ${pct(budget.used/budget.limit)}</span>` : ''}<span class="cat-avg" data-cat="${escapeHtml(c.name)}"></span>`;
     b.onclick = ()=>{
       // タップした瞬間に色を変えて「押した感」を出してから保存処理に進む
       b.classList.add('cat-btn-pressed');
@@ -919,7 +960,7 @@ function renderRecentList(){
   list.forEach((t,idx)=>{
     const row = document.createElement('div');
     row.className = 'recent-item';
-    row.innerHTML = `<div class="ri-left"><span>${t.date}</span><span>${t.member}</span><span>${t.category}</span></div>
+    row.innerHTML = `<div class="ri-left"><span>${t.date}</span><span>${escapeHtml(t.member)}</span><span>${escapeHtml(t.category)}</span></div>
       <div style="display:flex;align-items:center;gap:8px;">
         <span class="ri-amount ${t.type==='支出'?'expense':'income'}">${t.type==='支出'?'-':'+'}${yen(t.amount)}</span>
         ${idx===0 ? '<button class="undo-btn" data-undo>取り消し</button>' : ''}
@@ -1073,7 +1114,9 @@ function saveTransaction(category){
   const isCurrent = shownMonth || monthKey===fiscalMonthKeyOf(todayStr());
   if(shownMonth) applyOptimisticAdd(payload, id);
   else if(isCurrent) state.inputMonthKey = monthKey;
-  showToast(isCurrent ? '保存しました' : `${monthKey}分に保存しました（「履歴」で確認できます）`);
+  const budget = shownMonth && payload.type==='支出' && categoryBudgetUsage(state.txCache.list, state.allFixedCosts).find(x=>x.name===category);
+  if(budget && budget.used>budget.limit) showToast(`保存しました（${category}が予算を${yen(budget.used-budget.limit)}超えています）`, 3500);
+  else showToast(isCurrent ? '保存しました' : `${monthKey}分に保存しました（「履歴」で確認できます）`);
   state.amount = '0';
   document.getElementById('amount-num').textContent = '0';
   renderInputTx();
@@ -1176,8 +1219,8 @@ function renderHistory(){
       const cat = state.masters.categories.find(c=>c.name===t.category);
       const row = document.createElement('div');
       row.className = 'tx-item';
-      row.innerHTML = `<div class="tx-left"><i class="ti ${cat?cat.icon:'ti-dots'}"></i>
-        <div><div>${t.category}</div><div class="tx-sub">${t.member} ・ ${t.paymentMethod}${t.memo?(' ・ '+escapeHtml(t.memo)):''}</div></div></div>
+      row.innerHTML = `<div class="tx-left"><i class="ti ${cat?escapeHtml(cat.icon):'ti-dots'}"></i>
+        <div><div>${escapeHtml(t.category)}</div><div class="tx-sub">${escapeHtml(t.member)} ・ ${escapeHtml(t.paymentMethod)}${t.memo?(' ・ '+escapeHtml(t.memo)):''}</div></div></div>
         <div class="tx-amount ${t.type==='支出'?'expense':'income'}">${t.type==='支出'?'-':'+'}${yen(t.amount)}</div>`;
       row.onclick = ()=>openTxEdit(t);
       dg.appendChild(row);
@@ -1190,18 +1233,20 @@ function openTxEdit(t){
   state.editingTxId = t.id;
   document.getElementById('edit-date').value = t.date;
   document.getElementById('edit-type').value = t.type;
-  fillSelect('edit-member', state.masters.members.map(m=>m.name), t.member);
-  fillSelect('edit-payment', state.masters.paymentMethods.map(p=>p.name), t.paymentMethod);
-  fillSelect('edit-category', state.masters.categories.filter(c=>c.type===t.type).map(c=>c.name), t.category);
+  fillSelect('edit-member', state.masters.members.map(m=>m.name), t.member, true);
+  fillSelect('edit-payment', state.masters.paymentMethods.map(p=>p.name), t.paymentMethod, true);
+  fillSelect('edit-category', state.masters.categories.filter(c=>c.type===t.type).map(c=>c.name), t.category, true);
   document.getElementById('edit-amount').value = t.amount;
   document.getElementById('edit-memo').value = t.memo;
   document.getElementById('overlay-tx-edit').classList.add('show');
 }
 
-function fillSelect(id, values, selected){
+// keepMissing：今の一覧にない（削除済みの）名前も、そのまま保存できるように選択肢へ残す
+function fillSelect(id, values, selected, keepMissing){
   const el = document.getElementById(id);
   el.innerHTML = '';
   values.forEach(v=>el.add(new Option(v,v)));
+  if(keepMissing && selected && !values.includes(selected)) el.add(new Option(selected+'（削除済み）', selected));
   el.value = selected;
 }
 
@@ -1216,6 +1261,7 @@ function loadOverview(){
   ]).then(([tx, fixed])=>{
     if(seq !== overviewSeq) return;
     state.overviewMonthKey = tx.monthKey;
+    state.allFixedCosts = fixed.list;
     renderOverview(tx, fixed);
   });
 }
@@ -1307,11 +1353,20 @@ function renderOverview(tx, fixedData){
   html += band('balance', '③ 差し引き合計', sum(ov.balance)) + totals('ov-total', '', ov.balance) + '</table>';
   document.getElementById('ov-month-label').textContent = tx.monthKey + '分';
   document.getElementById('ov-table-wrap').innerHTML = html;
+
+  const budgets = categoryBudgetUsage(tx.list, fixedData.list);
+  const box = document.getElementById('ov-budget');
+  box.style.display = budgets.length ? 'block' : 'none';
+  box.innerHTML = '<b>カテゴリ別の予算</b>' + budgets.map(b=>{
+    const over = b.used>b.limit;
+    return `<div class="ov-budget-row"><div><span>${escapeHtml(b.name)}</span><span class="${over?'over-text':''}">${yen(b.used)} / ${yen(b.limit)}（${pct(b.used/b.limit)}）</span></div>
+      <div class="bar-track"><div class="bar-fill${over?' over':''}" style="width:${Math.min(100, Math.round(b.used/b.limit*100))}%"></div></div></div>`;
+  }).join('');
 }
 
 /* ================= 集計画面 ================= */
 let pieChart=null, barChart=null;
-const PALETTE = ['#1f6f76','#e4572e','#f6b93b','#3867d6','#8854d0','#20bf6b','#eb3b5a','#0fb9b1','#a5b1c2'];
+const PALETTE = ['#6b2fa3','#e4572e','#f6b93b','#3867d6','#1f6f76','#20bf6b','#eb3b5a','#0fb9b1','#a5b1c2'];
 
 function loadReport(){
   return apiCall('getReport', {monthKey: state.reportMonthKey}).then(data=>{
@@ -1374,7 +1429,7 @@ function renderPie(){
     const row = document.createElement('div');
     row.className = 'legend-item' + (isYearCompare ? ' legend-item-tappable' : '');
     const rate = total>0 ? Math.round(x.amount/total*100) : 0;
-    row.innerHTML = `<span><span class="legend-dot" style="background:${colors[i]}"></span>${x.label}${isYearCompare?' <i class="ti ti-chart-bar legend-hint-icon"></i>':''}</span><span>${yen(x.amount)}（${rate}%）</span>`;
+    row.innerHTML = `<span><span class="legend-dot" style="background:${colors[i]}"></span>${escapeHtml(x.label)}${isYearCompare?' <i class="ti ti-chart-bar legend-hint-icon"></i>':''}</span><span>${yen(x.amount)}（${rate}%）</span>`;
     if(isYearCompare){
       row.onclick = ()=>openYearCompareOverlay(x.label);
     }
@@ -1394,7 +1449,7 @@ function openYearCompareOverlay(category){
       data: {
         labels: data.months.map(m=>m.month+'月'),
         datasets: [
-          { label: data.year+'年（今年）', data: data.months.map(m=>m.current), backgroundColor:'#1f6f76' },
+          { label: data.year+'年（今年）', data: data.months.map(m=>m.current), backgroundColor:'#6b2fa3' },
           { label: data.prevYear+'年（前年）', data: data.months.map(m=>m.previous), backgroundColor:'#a5b1c2' }
         ]
       },
@@ -1423,7 +1478,7 @@ function renderCategorySettings(){
   state.masters.categories.filter(c=>c.type===catTypeFilter).sort((a,b)=>a.order-b.order).forEach(c=>{
     const row = document.createElement('div');
     row.className = 'list-row';
-    row.innerHTML = `<div><i class="ti ${c.icon}"></i> ${c.name} ${c.budgetLimit?('（予算 '+yen(c.budgetLimit)+'）'):''}</div>
+    row.innerHTML = `<div><i class="ti ${escapeHtml(c.icon)}"></i> ${escapeHtml(c.name)} ${c.budgetLimit?('（予算 '+yen(c.budgetLimit)+'）'):''}</div>
       <div class="lr-actions"><button data-edit>編集</button></div>`;
     row.querySelector('[data-edit]').onclick = ()=>openCategoryEdit(c);
     wrap.appendChild(row);
@@ -1599,9 +1654,9 @@ function drawFixedCostTable(data){
   const members = state.masters.members.map(m=>m.name);
   // Code.gsが古くrowが返ってこない場合も、上から詰めて表示する
   const groups = buildFixedCostGroups(data.list, members, canReorder && data.list.every(x=>x.row));
-  if(canReorder) fcGroups = groups;
+  if(canReorder){ fcGroups = groups; state.allFixedCosts = data.list; }
 
-  let html = '<table><thead><tr>' + members.map(m=>`<th>${m}</th>`).join('') + '</tr></thead>';
+  let html = '<table><thead><tr>' + members.map(m=>`<th>${escapeHtml(m)}</th>`).join('') + '</tr></thead>';
   groups.forEach((g, gi)=>{
     const color = fixedCostBandColor(g.category);
     html += `<tbody class="fc-group"><tr class="fc-band-row"><td colspan="${members.length}" style="background:${color};color:${bandTextColor(color)}">
@@ -1611,7 +1666,7 @@ function drawFixedCostTable(data){
         const item = g.cells[m][i];
         if(!item) return '<td></td>';
         return `<td class="item-name"><div class="fc-cell" data-cell-fcid="${item.id}">
-          <span class="fc-name-amount" data-fcid="${item.id}"><div class="fc-name">${item.name}</div><div class="fc-amount">${yen(item.amount)}</div></span>
+          <span class="fc-name-amount" data-fcid="${item.id}"><div class="fc-name">${escapeHtml(item.name)}</div><div class="fc-amount">${yen(item.amount)}</div></span>
           ${canReorder ? `<span class="fc-handle" data-drag-fcid="${item.id}" data-group="${gi}" aria-label="並び替え">≡</span>` : ''}
         </div></td>`;
       }).join('') + '</tr>';
@@ -1863,7 +1918,7 @@ function renderMemberList(){
   members.forEach((m,idx)=>{
     const row = document.createElement('div');
     row.className = 'list-row';
-    row.innerHTML = `<span>${m.name}</span><div class="lr-actions">
+    row.innerHTML = `<span>${escapeHtml(m.name)}</span><div class="lr-actions">
       <button data-up ${idx===0?'disabled':''}>▲</button>
       <button data-down ${idx===members.length-1?'disabled':''}>▼</button>
       <button data-del>×</button></div>`;
@@ -1892,7 +1947,7 @@ function renderPaymentList(){
   items.forEach((p,idx)=>{
     const row = document.createElement('div');
     row.className = 'list-row';
-    row.innerHTML = `<span>${p.name}</span><div class="lr-actions">
+    row.innerHTML = `<span>${escapeHtml(p.name)}</span><div class="lr-actions">
       <button data-up ${idx===0?'disabled':''}>▲</button>
       <button data-down ${idx===items.length-1?'disabled':''}>▼</button>
       <button data-del>×</button></div>`;
@@ -2579,6 +2634,9 @@ function switchScreen(name){
 
 /* ================= イベント登録 ================= */
 function bindEvents(){
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) rollToday(); });
+  window.addEventListener('focus', rollToday);
+
   document.querySelectorAll('.bottom-nav button').forEach(b=>{
     b.onclick = ()=>switchScreen(b.dataset.screen);
   });
@@ -2743,6 +2801,8 @@ function bindEvents(){
       amount: Number(document.getElementById('edit-amount').value),
       memo: document.getElementById('edit-memo').value
     };
+    if(!payload.date || !payload.member || !payload.paymentMethod || !payload.category){ showToast('空欄の項目を選んでください'); return; }
+    if(!(payload.amount>0)){ showToast('金額を入力してください'); return; }
     const btn = document.getElementById('edit-save-btn');
     runSaving(btn, apiCall('updateTransaction', payload)).then(res=>{
       document.getElementById('overlay-tx-edit').classList.remove('show');
@@ -2800,7 +2860,11 @@ function bindEvents(){
     });
     runSaving(btn, save).then(res=>{
       if(!res) return;
-      if(renamed){ impRenameCategory(old.type, old.name, payload.name); state.summaryStale = true; }
+      if(renamed){ 
+        impRenameCategory(old.type, old.name, payload.name);
+        if(old.type==='支出') state.allFixedCosts = state.allFixedCosts.map(f=>f.category===old.name ? Object.assign({}, f, {category: payload.name}) : f);
+        state.summaryStale = true;
+      }
       state.masters = res;
       document.getElementById('overlay-category-edit').classList.remove('show');
       renderCategorySettings(); renderCategoryGrid();
@@ -2831,7 +2895,7 @@ function bindEvents(){
     if(!payload.member || !payload.paymentMethod || !payload.category){ showToast('「誰の」「支払い方法」「カテゴリ」を選んでください'); return; }
     const action = state.editingFixedCostId ? 'updateFixedCost' : 'addFixedCost';
     const btn = document.getElementById('fc-save-btn');
-    runSaving(btn, apiCall(action, payload).then(keepFixedCostLayout)).then(()=>{
+    runSaving(btn, apiCall(action, payload).then(data=>{ state.allFixedCosts = data.list; return keepFixedCostLayout(data); })).then(()=>{
       state.summaryStale = true;
       document.getElementById('overlay-fixedcost-edit').classList.remove('show');
       renderFixedCostTable();
@@ -2840,7 +2904,8 @@ function bindEvents(){
   };
   document.getElementById('fc-delete-btn').onclick = ()=>{
     if(!confirm('この固定費を削除しますか？')) return;
-    apiCall('deleteFixedCost', {id: state.editingFixedCostId}).then(()=>{
+    apiCall('deleteFixedCost', {id: state.editingFixedCostId}).then(data=>{
+      state.allFixedCosts = data.list;
       state.summaryStale = true;
       document.getElementById('overlay-fixedcost-edit').classList.remove('show');
       renderFixedCostTable();

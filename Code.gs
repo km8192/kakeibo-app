@@ -535,7 +535,7 @@ function apiGetTransactions(params) {
       paymentMethod: r['支払い方法'],
       category: r['カテゴリ'],
       amount: Number(r['金額']) || 0,
-      memo: r['メモ'] || ''
+      memo: memoText(r['メモ'])
     };
   });
 
@@ -562,7 +562,7 @@ function apiAddTransaction(p) {
       '支払い方法': p.paymentMethod,
       'カテゴリ': p.category,
       '金額': amount,
-      'メモ': p.memo || '',
+      'メモ': toSafeText(p.memo),
       '登録日時': formatDateTime(new Date())
     };
     appendRowByHeaders(SHEETS.TRANSACTIONS, added);
@@ -595,7 +595,7 @@ function apiUpdateTransaction(p) {
     '支払い方法': p.paymentMethod,
     'カテゴリ': p.category,
     '金額': amount,
-    'メモ': p.memo || '',
+    'メモ': toSafeText(p.memo),
     '登録日時': row['登録日時']
   });
   var closingDay = getClosingDay();
@@ -621,7 +621,7 @@ var IMPORT_MAX_ROWS = 2000;
 // 取り込み前の重複チェック用に、指定期間（両端を含む）の取引の要点だけを返す
 function apiGetTransactionKeys(p) {
   return getSheetData(SHEETS.TRANSACTIONS).rows.map(function (r) {
-    return { date: r['日付'] ? formatDate(r['日付']) : '', type: r['種別'], amount: Number(r['金額']) || 0, memo: String(r['メモ'] || '') };
+    return { date: r['日付'] ? formatDate(r['日付']) : '', type: r['種別'], amount: Number(r['金額']) || 0, memo: memoText(r['メモ']) };
   }).filter(function (x) { return x.date >= p.from && x.date <= p.to; });
 }
 
@@ -636,6 +636,13 @@ function importIdPrefix(importId) {
 function toSafeText(value) {
   var text = String(value || '').replace(/[\r\n\t]+/g, ' ').slice(0, 200);
   return /^[^A-Za-zぁ-んァ-ヶ一-龠]/.test(text) || /^(true|false|[a-z]+[\s\-\/.]*\d)/i.test(text) ? "'" + text : text;
+}
+
+// シートのメモを画面用の文字にする。以前に日付へ自動変換されたものは年月日で返し、
+// 文字列の目印の「'」が残っている場合は外す
+function memoText(value) {
+  if (value instanceof Date) return formatDate(value);
+  return String(value || '').replace(/^'/, '');
 }
 
 // 1件でも不正な行があれば何も書き込まずにエラーにする（一部だけ取り込まれた状態を作らない）
@@ -1190,7 +1197,7 @@ function apiGetReport(p) {
 
   function pctChange(cur, prevVal) {
     if (!prevVal) return null;
-    return (cur - prevVal) / prevVal;
+    return (cur - prevVal) / Math.abs(prevVal); // 前月が赤字でも、良くなればプラスになるようにする
   }
 
   var range = fiscalMonthRangeForKey(monthKey, closingDay);
