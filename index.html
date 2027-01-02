@@ -91,7 +91,9 @@
   .keypad button.del{color:var(--sub);}
 
   .memo-input{width:100%;box-sizing:border-box;border:1px solid var(--border);background:var(--card);color:var(--text);
-    font-size:14px;padding:9px 12px;border-radius:10px;margin-bottom:12px;}
+    font-size:16px;padding:9px 12px;border-radius:10px;margin-bottom:6px;}
+  /* 候補の有無でカテゴリのボタンが上下に動くと押し間違えるため、高さを固定する */
+  .memo-suggest{height:42px;padding:0;margin-bottom:8px;align-items:center;}
   .category-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;}
   .cat-btn{display:flex;flex-direction:column;align-items:center;gap:4px;background:var(--card);border:none;
     border-radius:14px;padding:10px 4px 8px;box-shadow:0 1px 2px rgba(0,0,0,.05);
@@ -420,6 +422,8 @@
           <li>カテゴリをタップすると保存される（メモを付ける時や日付を直す時は、タップの前に）</li>
         </ol>
         <p>「本日」を押すと、日付が今日に戻ります。</p>
+        <p>メモ欄の下には、過去1年のメモから候補が出ます。文字を入れると絞り込まれ、タップするとメモ欄に入ります。</p>
+        <p>日付と金額が同じ記録がすでにある時は、保存の前に案内が出ます。別の買い物なら「OK」でそのまま保存できます。</p>
         <p>間違えた時は、入力画面の下に出る「取り消し」で、一番上の記録を消せます。</p>
         <p>今月以外の日付で記録した時は、入力画面には出ません。「履歴」でその月を開いて確認します。</p>
       </details>
@@ -593,7 +597,8 @@
         <button class="today-btn" data-today type="button">本日</button>
       </div>
     </div>
-    <input type="text" id="tx-memo" class="memo-input" placeholder="メモ（任意）：お店の名前など" maxlength="100">
+    <input type="text" id="tx-memo" class="memo-input" placeholder="メモ（任意）：お店の名前など" maxlength="100" autocomplete="off">
+    <div class="chip-row memo-suggest" id="memo-suggest"></div>
     <div class="category-grid" id="category-grid"></div>
   </div>
 </div>
@@ -794,11 +799,12 @@ const state = {
   editingCatIcon: 'ti-dots'
 };
 
-function todayStr(){
-  const d = new Date();
+function localDateStr(d){
   const tz = d.getTimezoneOffset()*60000;
   return new Date(d - tz).toISOString().slice(0,10);
 }
+
+function todayStr(){ return localDateStr(new Date()); }
 
 /* ================= 初期化 ================= */
 function boot(){
@@ -816,6 +822,8 @@ function boot(){
     state.fixedCosts = data.fixedCosts;
     state.allFixedCosts = data.fixedCosts.list;
     state.settings = data.settings;
+    memoHistory = null;
+    dupCheck = null;
     state.inputMonthKey = data.monthKey;
     state.txCache = data.transactions;
     state.historyMonthKey = data.monthKey;
@@ -836,6 +844,7 @@ function setTxDate(value){
     const el = document.getElementById(id);
     if(el.value!==value) el.value = value;
   });
+  if(document.getElementById('overlay-category-select').classList.contains('show')) loadDupCheck(false);
 }
 
 // アプリを開いたまま日付が変わっていたら、入力欄の日付と「今月」を今日に合わせる。自分で選んだ日付は変えない
@@ -935,7 +944,7 @@ function renderCategoryGrid(){
     b.onclick = ()=>{
       // タップした瞬間に色を変えて「押した感」を出してから保存処理に進む
       b.classList.add('cat-btn-pressed');
-      setTimeout(()=>saveTransaction(c.name), 90);
+      setTimeout(()=>saveWithDupCheck(c.name, b), 90);
     };
     wrap.appendChild(b);
   });
@@ -996,12 +1005,13 @@ function renderRecentList(){
         undoBtn.classList.add('undo-btn-pressed');
         setTimeout(()=>{
         applyOptimisticDelete(t);
+        undoneIds.add(t.id);
         showToast('取り消しました');
         renderInputTx();
         // 保存の通信がまだ終わっていない記録は、終わるのを待ってから削除する
         trackTx((pendingAdds.get(t.id) || Promise.resolve())
           .then(()=>apiCall('deleteTransaction', {id:t.id, monthKey:state.inputMonthKey}))
-          .catch(err=>{ applyOptimisticAdd(t, t.id); throw err; }));
+          .catch(err=>{ undoneIds.delete(t.id); applyOptimisticAdd(t, t.id); throw err; }));
         }, 90);
       };
     }
@@ -1018,6 +1028,7 @@ function renderInputTx(){
 }
 
 const pendingAdds = new Map(); // 保存の通信が終わっていない記録のID → 終わるのを待つPromise
+const undoneIds = new Set(); // 取り消した記録のID。削除の通信が終わる前でも、重複の確認に出さないために使う
 let txPending = 0, txOverlap = false;
 
 // 記録・取り消しの通信の後始末。続けて操作した時は、先に届いた途中の結果で画面を上書きせず、
@@ -1103,6 +1114,113 @@ function openCategoryOverlay(){
   loadAverageHints();
   document.getElementById('tx-memo').value = '';
   document.getElementById('overlay-category-select').classList.add('show');
+  loadDupCheck(true);
+  loadMemoHistory();
+  renderMemoSuggest();
+}
+
+/* ----- メモの候補 ----- */
+let memoHistory = null; // 過去1年分の {date, type, memo}。読み込み前は null
+
+// 候補の読み込みに失敗しても記録はできるので、エラーは出さず、次に開いた時に読み直す
+function loadMemoHistory(){
+  if(memoHistory) return;
+  const from = new Date();
+  from.setFullYear(from.getFullYear()-1);
+  const list = memoHistory = [];
+  apiRequestOnce(getApiUrl(), 'getTransactionKeys', {from: localDateStr(from), to: '9999-12-31'}).then(keys=>{
+    if(memoHistory!==list) return;
+    keys.forEach(k=>{ if(k.memo) list.push(k); });
+    renderMemoSuggest();
+  }).catch(()=>{ if(memoHistory===list) memoHistory = null; });
+}
+
+// 全角と半角、大文字と小文字、カタカナとひらがなの違いをなくして比べる
+function memoKey(v){
+  return impNorm(v).replace(/[ァ-ヶ]/g, c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+}
+
+// 入力中の文字を含むメモを、よく使う順（同じ回数なら新しい順）に最大5件返す
+function findMemoSuggestions(text, type){
+  const typed = memoKey(text);
+  const groups = new Map();
+  (memoHistory||[]).forEach(x=>{
+    if(x.type!==type) return;
+    const key = memoKey(x.memo);
+    if(!key.includes(typed) || key===typed) return;
+    const g = groups.get(key);
+    if(!g) groups.set(key, {memo:x.memo, date:x.date, count:1});
+    else { g.count++; if(x.date>=g.date){ g.date = x.date; g.memo = x.memo; } }
+  });
+  return [...groups.values()].sort((a,b)=>b.count-a.count || (a.date<b.date ? 1 : a.date>b.date ? -1 : 0)).slice(0,5).map(g=>g.memo);
+}
+
+function renderMemoSuggest(){
+  const input = document.getElementById('tx-memo');
+  const wrap = document.getElementById('memo-suggest');
+  wrap.innerHTML = '';
+  wrap.scrollLeft = 0;
+  findMemoSuggestions(input.value, state.selType).forEach(memo=>{
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.textContent = memo;
+    b.onclick = ()=>{ input.value = memo; input.blur(); renderMemoSuggest(); };
+    wrap.appendChild(b);
+  });
+}
+
+/* ----- 重複入力の確認 ----- */
+let dupCheck = null; // 記録する日付の月の、最新の記録 {monthKey, list, promise}。読み込み中は list が null
+let dupWaiting = false;
+
+// 家族が別の端末で入れた記録も見つけられるよう、確定を押すたびに最新の記録を読み込んでおく
+function loadDupCheck(force){
+  const monthKey = fiscalMonthKeyOf(document.getElementById('tx-date').value || todayStr());
+  if(!force && dupCheck && dupCheck.monthKey===monthKey) return;
+  const check = {monthKey, list: null};
+  // 直前の保存が終わってから読む
+  check.promise = Promise.all([...pendingAdds.values()])
+    .then(()=>apiRequestOnce(getApiUrl(), 'getTransactions', {monthKey}))
+    .then(data=>{ check.list = data.list; }).catch(()=>{});
+  dupCheck = check;
+}
+
+// 日付・種別・金額が同じ記録があれば案内し、保存するかどうかを選んでもらう
+async function saveWithDupCheck(category, btn){
+  if(dupWaiting) return;
+  const dateEl = document.getElementById('tx-date');
+  const date = dateEl.value || todayStr(), amount = Number(state.amount), type = state.selType;
+  const monthKey = fiscalMonthKeyOf(date);
+  const isShown = monthKey===state.inputMonthKey;
+  const check = dupCheck && dupCheck.monthKey===monthKey ? dupCheck : null;
+  // 今月の記録は手元にもあるので待たない。ほかの月は、読み込みが終わるまで最大5秒待つ
+  if(check && !check.list && !isShown){
+    dupWaiting = true;
+    showToast('重複がないか確認しています…', 5000);
+    await Promise.race([check.promise, new Promise(r=>setTimeout(r, 5000))]);
+    dupWaiting = false;
+    document.getElementById('toast').classList.remove('show');
+    // 待っている間に閉じたり、日付を変えたりした時は保存しない
+    const isOpen = document.getElementById('overlay-category-select').classList.contains('show');
+    if(!isOpen || (dateEl.value || todayStr())!==date){ showToast('保存していません'); renderCategoryGrid(); return; }
+  }
+  const latest = check && check.list;
+  const local = isShown ? state.txCache.list : [];
+  const list = latest ? latest.concat(local.filter(t=>pendingAdds.has(t.id) && !latest.some(x=>x.id===t.id))) : local;
+  const dups = list.filter(t=>t.date===date && t.type===type && t.amount===amount && !undoneIds.has(t.id));
+  if(dups.length){
+    dups.sort((a,b)=>(b.category===category) - (a.category===category));
+    const lines = dups.slice(0,3).map(t=>'・'+[t.category, t.member, t.paymentMethod, t.memo].filter(Boolean).join(' / '));
+    if(dups.length>3) lines.push(`ほか${dups.length-3}件`);
+    const same = dups[0].category===category ? '日付・金額・カテゴリ' : '日付と金額';
+    if(!confirm(`${same}が同じ記録が、すでにあります。\n\n${date}　${type} ${yen(amount)}\n${lines.join('\n')}\n\nこのまま保存しますか？`)){
+      btn.classList.remove('cat-btn-pressed');
+      return;
+    }
+  }
+  saveTransaction(category);
+  if(!latest && !isShown) showToast(`${monthKey}分に保存しました（重複は確認できませんでした）`, 3500);
 }
 
 function saveTransaction(category){
@@ -1149,6 +1267,7 @@ function saveTransaction(category){
   const request = apiCall('addTransaction', payload);
   const settled = request.then(()=>{}, ()=>{}).then(()=>{ pendingAdds.delete(id); });
   pendingAdds.set(id, settled);
+  if(memo && memoHistory) memoHistory.push({date: payload.date, type: payload.type, memo});
   trackTx(request.catch(err=>{
     const shown = state.txCache.list.find(t=>t.id===id);
     if(shown) applyOptimisticDelete(shown);
@@ -2567,6 +2686,7 @@ function runImport(){
     localStorage.setItem('kakeibo_last_import', JSON.stringify({importId, count:res.count, at}));
     impSaveFormat();
     impSaveShops(on);
+    memoHistory = null;
     state.summaryStale = true;
     openImport();
     window.scrollTo(0,0);
@@ -2580,6 +2700,7 @@ function undoImport(){
   if(!last || !confirm(`${last.at}に取り込んだ${last.count}件を削除します。取り込んだ後に編集した内容も消え、元に戻せません。よろしいですか？`)) return;
   runSaving(impEl('imp-undo-btn'), apiCall('undoImport', {importId:last.importId})).then(res=>{
     localStorage.removeItem('kakeibo_last_import');
+    memoHistory = null;
     state.summaryStale = true;
     impHidePreview();
     renderImportLast();
@@ -2706,6 +2827,7 @@ function bindEvents(){
   };
 
   document.getElementById('confirm-btn').onclick = openCategoryOverlay;
+  document.getElementById('tx-memo').oninput = renderMemoSuggest;
   ['tx-date','tx-date-final'].forEach(id=>{
     const el = document.getElementById(id);
     el.onchange = ()=>setTxDate(el.value);
